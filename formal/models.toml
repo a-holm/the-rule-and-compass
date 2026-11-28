@@ -199,3 +199,22 @@ file = "rcsr-engine/src/cuda/check_rows.h"
 anchor = "__device__ __forceinline__ double rc_ulps(double v, int k)"
 close = "}"
 sha256 = "a4871db8710f55ced38458b79d72529139eb610b5ae451f6606320f82d2e35b7"
+
+[[model]]
+id = "qd_insert"
+project = "P2"
+lean = "formal/core/RcsrCore/Qd/Cell.lean"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/qd.rs"
+anchor = "fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {"
+close = "}"
+sha256 = "175f19728439422645355e2d30dc6a5498ddbf653b3b3d82a25ad58e34a6f8dc"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/qd.rs"
+anchor = "fn dominates(a: &QdEntry, b: &QdEntry) -> bool {"
+close = "}"
+sha256 = "1f45c795addcf1b8da5d2c11a9102d9e6cbb006a2eac7ec1bb23449bae302766"
