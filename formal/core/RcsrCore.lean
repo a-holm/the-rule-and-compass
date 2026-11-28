@@ -5,6 +5,7 @@ import RcsrCore.FlatBound.Planes
 import RcsrCore.FlatBound.Rows
 import RcsrCore.FloatOrder
 import RcsrCore.Pareto.Order
+import RcsrCore.Pareto.Insert
 import RcsrCore.Intervals
 import RcsrCore.Intervals.Effective
 import RcsrCore.Intervals.Trim
