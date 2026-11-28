@@ -8,6 +8,7 @@ import RcsrCore.FlatBound.Interval.Laws
 import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.FlatBound.Interval.Basic
 import RcsrCore.Pareto.Order
+import RcsrCore.Pareto.Insert
 import RcsrCore.Intervals
 import RcsrCore.Intervals.Effective
 import RcsrCore.Intervals.Trim
