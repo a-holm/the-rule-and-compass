@@ -13,7 +13,27 @@ pub const GOLDEN_COUNT: usize = 4096;
 /// Seed of the committed golden files.
 pub const GOLDEN_SEED: u64 = 0x5eed_0001;
 /// Models with a generator, in file order.
-pub const MODELS: &[&str] = &["cmp_error", "ulps_step", "f64_add", "f64_sub", "band_next"];
+pub const MODELS: &[&str] = &[
+    "cmp_error",
+    "ulps_step",
+    "f64_add",
+    "f64_sub",
+    "band_next",
+    "intervals_reaches",
+    "intervals_interval_reaches",
+    "intervals_inside",
+    "intervals_role",
+    "intervals_effective",
+    "intervals_window_in_sample",
+    "lockbox_box",
+    "lockbox_guard",
+    "lockbox_declared",
+    "cpcv_hole",
+    "cpcv_usable",
+    "cpcv_slice",
+];
+
+mod split;
 
 const SIGN: u64 = 0x8000_0000_0000_0000;
 const TOP: u64 = 0x7ff0_0000_0000_0000;
@@ -231,7 +251,6 @@ fn ulps_step_rows(count: usize, seed: u64) -> Vec<[u64; 3]> {
     rows
 }
 
-
 fn band_next_row(threshold: u64, band: u64, min_hold: u64, long: u64, held: u64, score: u64) -> Vec<u64> {
     let p = crate::trading_gpu::BandParams {
         threshold: f64::from_bits(threshold),
@@ -293,23 +312,17 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "f64_add" | "f64_sub" => Some(b * b + 4 * d),
         "ulps_step" => Some(b * directed_steps().len() + 4 * d),
         "band_next" => Some(3 * 3 * 2 * 3 * (b + 6)),
-        _ => None,
+        _ => split::directed_len(model),
     }
 }
 
-/// The signature of the vector file of `model`: the text after `sig=`.
-pub fn signature(model: &str) -> Option<&'static str> {
-    Some(match model {
-        "cmp_error" | "ulps_step" | "f64_add" | "f64_sub" => "w,w->w",
-        "band_next" => "w,w,w,w,w,w->w,w",
-        _ => return None,
-    })
-}
-
-/// Vector lines of the file of `model` when `count` vectors are asked for.
-pub fn lines_for(model: &str, count: usize) -> Option<usize> {
-    signature(model)?;
-    Some(count)
+/// The text after `sig=` in the header of a file of `model`.
+pub fn sig(model: &str) -> Option<&'static str> {
+    match model {
+        "cmp_error" | "ulps_step" | "f64_add" | "f64_sub" => Some("w,w->w"),
+        "band_next" => Some("w,w,w,w,w,w->w,w"),
+        _ => split::sig(model),
+    }
 }
 
 fn word_line(words: &[u64]) -> String {
@@ -317,27 +330,26 @@ fn word_line(words: &[u64]) -> String {
     words.join(" ")
 }
 
-/// The text of a vector file with exactly `lines_for(model, count)` vector lines. `None` for an unknown
-/// model or when that is below [`directed_len`].
+/// The text of a vector file with exactly `count` vector lines. `None` for an unknown model
+/// or a `count` below [`directed_len`].
 pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
-    let want = lines_for(model, count)?;
-    if want < directed_len(model)? {
+    if count < directed_len(model)? {
         return None;
     }
-    let lines: Vec<String> = match model {
+    let rows: Vec<String> = match model {
         "cmp_error" => cmp_error_rows(count, seed).iter().map(|r| word_line(r)).collect(),
-        "ulps_step" => ulps_step_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "f64_add" => f64_arith_rows(f64_add_row, count, seed).iter().map(|r| word_line(r)).collect(),
         "f64_sub" => f64_arith_rows(f64_sub_row, count, seed).iter().map(|r| word_line(r)).collect(),
+        "ulps_step" => ulps_step_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "band_next" => band_next_rows(count, seed).iter().map(|r| word_line(r)).collect(),
-        _ => return None,
+        _ => split::lines(model, count, seed)?,
     };
-    let mut text = format!("rcsr-vec 1 {model} sig={}\n", signature(model)?);
-    for l in &lines {
-        text.push_str(l);
+    let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);
+    for r in &rows {
+        text.push_str(r);
         text.push('\n');
     }
-    writeln!(text, "end {}", lines.len()).expect("write to a String");
+    writeln!(text, "end {}", rows.len()).expect("write to a String");
     Some(text)
 }
 
