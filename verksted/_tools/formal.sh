@@ -2,6 +2,7 @@
 # Usage: formal.sh <worktree> <tag>
 # The formal step of the full gate on an integration tip: toolchain check, source rules, Lean build with warnings as
 # errors, trust audit and theorem inventory, kernel replay, golden vectors, bulk vectors from the release build.
+# Takes the build slot itself; inside a slot job it runs in the held slot.
 # Every Lean and cargo command runs through the build slot. No network. No skip mode: a missing toolchain is exit 3.
 # The Lean tools come from the directory of machine key ELAN_BIN (override: RCSR_ELAN_BIN).
 # Prints: one line per step `<step>: ok|FAILED`, then

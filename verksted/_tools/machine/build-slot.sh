@@ -12,6 +12,16 @@ if [ -e "$PAUSE" ]; then
   echo "[build-slot] paused while $PAUSE exists; waiting" >&2
   while [ -e "$PAUSE" ]; do sleep 30; done
 fi
+# Called from inside a slot job: fd 8 is inherited and the lock belongs to that open file description, so a
+# second open of the slot file would wait for another slot. Run the command in the slot already held.
+held=$(readlink "/proc/$$/fd/8" 2> /dev/null || true)
+case "$held" in
+  "$(cd "$DIR" && pwd -P)"/slot[0-9]*.lock)
+    if flock -n 8; then
+      echo "[build-slot] nested in ${held##*/}: $*" >&2
+      exec "$@"
+    fi ;;
+esac
 deadline=$(( $(date +%s) + 7200 ))
 while :; do
   avail=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
