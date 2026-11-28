@@ -21,3 +21,4 @@ import RcsrCore.Afp
 import RcsrCore.AfpLoop
 import RcsrCore.Pareto.Canonical
 import RcsrCore.Qd.Cell
+import RcsrCore.Search.CanonicalFront
