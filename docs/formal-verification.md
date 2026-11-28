@@ -195,11 +195,15 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 
 Three kinds of hypothesis stand behind every later soundness theorem:
 
-- 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. Evidence: the Rust test `ieee_order_laws` (#1505) and the Tier B spike (#1502).
+- 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. Evidence: the Rust test `ieee_order_laws` (see Float laws: evidence).
 - Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by hypotheses in #1517.
-- Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 8 constants and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by review only until #1516 adds the span manifest entry and the vectors. Evidence for the constants: `model_constants` in #1505.
+- Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 8 constants and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by review only until #1516 adds the span manifest entry and the vectors. Evidence for the constants: `model_constants` in `ieee_order_laws`.
 
 The widening of `dn` and `up` is a parameter `u`; the tree theorem sets it to `CHECK_ULPS = 64`. No statement can see the sign of a zero, because both zeros have the key 0.
+
+### Float laws: evidence
+
+The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the Lean constants against the Rust literals. `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
 
 ### Device mirrors
 
