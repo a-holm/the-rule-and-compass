@@ -270,10 +270,12 @@ fn golden_files_have_the_declared_shape() {
     for model in formal_vectors::MODELS {
         let text = formal_vectors::golden(model).expect("a generator for every name in MODELS");
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), formal_vectors::GOLDEN_COUNT + 2, "{model}");
-        assert_eq!(lines[0], format!("rcsr-vec 1 {model} sig=w,w->w"));
-        assert_eq!(lines[lines.len() - 1], format!("end {}", formal_vectors::GOLDEN_COUNT));
-        assert!(formal_vectors::directed_len(model).expect("known model") <= formal_vectors::GOLDEN_COUNT);
+        let want = formal_vectors::lines_for(model, formal_vectors::GOLDEN_COUNT).expect("known model");
+        let sig = formal_vectors::signature(model).expect("known model");
+        assert_eq!(lines.len(), want + 2, "{model}");
+        assert_eq!(lines[0], format!("rcsr-vec 1 {model} sig={sig}"));
+        assert_eq!(lines[lines.len() - 1], format!("end {want}"));
+        assert!(formal_vectors::directed_len(model).expect("known model") <= want);
         assert!(formal_vectors::vectors(model, 0, 1).is_none(), "a count below the directed set is refused");
     }
     assert!(formal_vectors::vectors("no_such_model", 5000, 1).is_none());

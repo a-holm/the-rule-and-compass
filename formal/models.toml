@@ -199,3 +199,23 @@ file = "rcsr-engine/src/cuda/check_rows.h"
 anchor = "__device__ __forceinline__ double rc_ulps(double v, int k)"
 close = "}"
 sha256 = "a4871db8710f55ced38458b79d72529139eb610b5ae451f6606320f82d2e35b7"
+
+[[model]]
+id = "band_next"
+project = "P3"
+lean = "formal/core/RcsrCore/TradingGpu/Band.lean"
+vectors = "band_next"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub fn next(&self, state: BandState, score: f64) -> BandState {"
+close = "}"
+sha256 = "da96b1259b837f0b2f8d3b1e15fbd76d6711b3358e8b54f24d1585b73f814988"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub struct BandState {"
+close = "}"
+sha256 = "65070ca9dcef74cac375a08b9aac6c29a0e421decb69de4afa1e9c680484bf43"

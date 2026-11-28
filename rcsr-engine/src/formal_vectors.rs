@@ -13,7 +13,7 @@ pub const GOLDEN_COUNT: usize = 4096;
 /// Seed of the committed golden files.
 pub const GOLDEN_SEED: u64 = 0x5eed_0001;
 /// Models with a generator, in file order.
-pub const MODELS: &[&str] = &["cmp_error", "ulps_step", "f64_add", "f64_sub"];
+pub const MODELS: &[&str] = &["cmp_error", "ulps_step", "f64_add", "f64_sub", "band_next"];
 
 const SIGN: u64 = 0x8000_0000_0000_0000;
 const TOP: u64 = 0x7ff0_0000_0000_0000;
@@ -231,6 +231,60 @@ fn ulps_step_rows(count: usize, seed: u64) -> Vec<[u64; 3]> {
     rows
 }
 
+
+fn band_next_row(threshold: u64, band: u64, min_hold: u64, long: u64, held: u64, score: u64) -> Vec<u64> {
+    let p = crate::trading_gpu::BandParams {
+        threshold: f64::from_bits(threshold),
+        band: f64::from_bits(band),
+        min_hold: min_hold as usize,
+    };
+    let s = p.next(crate::trading_gpu::BandState { long: long != 0, held: held as usize }, f64::from_bits(score));
+    vec![threshold, band, min_hold, long, held, score, s.long as u64, s.held as u64]
+}
+
+/// The two thresholds of a parameter pair and their neighbours, as scores.
+fn threshold_scores(threshold: u64, band: u64) -> [u64; 6] {
+    let (t, b) = (f64::from_bits(threshold), f64::from_bits(band));
+    let (e, s) = (t + b, t - b);
+    [e.to_bits(), e.next_up().to_bits(), e.next_down().to_bits(), s.to_bits(), s.next_up().to_bits(), s.next_down().to_bits()]
+}
+
+fn band_next_rows(count: usize, seed: u64) -> Vec<Vec<u64>> {
+    let base = base_values();
+    let thresholds = [0.0f64, 1.0, -1.5].map(f64::to_bits);
+    let bands = [0.0f64, 0.5, 1e-320].map(f64::to_bits);
+    let states: [(u64, u64); 3] = [(0, 0), (1, 1), (1, 2)];
+    let mut rows = Vec::new();
+    for &t in &thresholds {
+        for &b in &bands {
+            for hold in [1u64, 2] {
+                for &(long, held) in &states {
+                    for &score in base.iter().chain(threshold_scores(t, b).iter()) {
+                        rows.push(band_next_row(t, b, hold, long, held, score));
+                    }
+                }
+            }
+        }
+    }
+    let wide_t = [0.0f64, -0.0, 1.0, -1.5, 1e300, f64::MAX, f64::INFINITY, f64::NAN].map(f64::to_bits);
+    let wide_b = [0.0f64, -0.0, 0.5, 1e-320, 1e308, -1.0, f64::INFINITY, f64::NAN].map(f64::to_bits);
+    let holds = [0u64, 1, 2, 12, u64::MAX];
+    let helds = [0u64, 1, 2, 11, 12, 13, u64::MAX - 1, u64::MAX];
+    let mut rng = SplitMix64(seed);
+    while rows.len() < count {
+        let (t, b) = if rng.next() % 4 == 0 { (rng.pick(&wide_t), rng.pick(&wide_b)) } else { (rng.pick(&thresholds), rng.pick(&bands)) };
+        let hold = rng.pick(&holds);
+        let (long, held) = (rng.next() % 2, rng.pick(&helds));
+        let score = match rng.next() % 4 {
+            0 => rng.pick(&base),
+            1 | 2 => rng.pick(&threshold_scores(t, b)),
+            _ => rng.next(),
+        };
+        rows.push(band_next_row(t, b, hold, long, held, score));
+    }
+    rows
+}
+
 /// Rows a file of `model` always holds, whatever the count asked for.
 pub fn directed_len(model: &str) -> Option<usize> {
     let (b, d) = (base_values().len(), directed_values().len());
@@ -238,28 +292,52 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "cmp_error" => Some(b * b + 4 * d),
         "f64_add" | "f64_sub" => Some(b * b + 4 * d),
         "ulps_step" => Some(b * directed_steps().len() + 4 * d),
+        "band_next" => Some(3 * 3 * 2 * 3 * (b + 6)),
         _ => None,
     }
 }
 
-/// The text of a vector file with exactly `count` vector lines. `None` for an unknown model
-/// or a `count` below [`directed_len`].
+/// The signature of the vector file of `model`: the text after `sig=`.
+pub fn signature(model: &str) -> Option<&'static str> {
+    Some(match model {
+        "cmp_error" | "ulps_step" | "f64_add" | "f64_sub" => "w,w->w",
+        "band_next" => "w,w,w,w,w,w->w,w",
+        _ => return None,
+    })
+}
+
+/// Vector lines of the file of `model` when `count` vectors are asked for.
+pub fn lines_for(model: &str, count: usize) -> Option<usize> {
+    signature(model)?;
+    Some(count)
+}
+
+fn word_line(words: &[u64]) -> String {
+    let words: Vec<String> = words.iter().map(|w| format!("{w:016x}")).collect();
+    words.join(" ")
+}
+
+/// The text of a vector file with exactly `lines_for(model, count)` vector lines. `None` for an unknown
+/// model or when that is below [`directed_len`].
 pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
-    if count < directed_len(model)? {
+    let want = lines_for(model, count)?;
+    if want < directed_len(model)? {
         return None;
     }
-    let rows = match model {
-        "cmp_error" => cmp_error_rows(count, seed),
-        "f64_add" => f64_arith_rows(f64_add_row, count, seed),
-        "f64_sub" => f64_arith_rows(f64_sub_row, count, seed),
-        "ulps_step" => ulps_step_rows(count, seed),
+    let lines: Vec<String> = match model {
+        "cmp_error" => cmp_error_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "ulps_step" => ulps_step_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "f64_add" => f64_arith_rows(f64_add_row, count, seed).iter().map(|r| word_line(r)).collect(),
+        "f64_sub" => f64_arith_rows(f64_sub_row, count, seed).iter().map(|r| word_line(r)).collect(),
+        "band_next" => band_next_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         _ => return None,
     };
-    let mut text = format!("rcsr-vec 1 {model} sig=w,w->w\n");
-    for r in &rows {
-        writeln!(text, "{:016x} {:016x} {:016x}", r[0], r[1], r[2]).expect("write to a String");
+    let mut text = format!("rcsr-vec 1 {model} sig={}\n", signature(model)?);
+    for l in &lines {
+        text.push_str(l);
+        text.push('\n');
     }
-    writeln!(text, "end {}", rows.len()).expect("write to a String");
+    writeln!(text, "end {}", lines.len()).expect("write to a String");
     Some(text)
 }
 

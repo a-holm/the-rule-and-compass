@@ -25,6 +25,9 @@ def model (name : String) : Option Model :=
   | "f64_add" => some ⟨"w,w->w", 2, 1, fun a => #[F64.add a[0]! a[1]!]⟩
   | "f64_sub" => some ⟨"w,w->w", 2, 1, fun a => #[F64.sub a[0]! a[1]!]⟩
   | "ulps_step" => some ⟨"w,w->w", 2, 1, fun a => #[FlatBound.Rows.ulpsStep a[0]! a[1]!]⟩
+  | "band_next" => some ⟨"w,w,w,w,w,w->w,w", 6, 2, fun a =>
+      let s := TradingGpu.next TradingGpu.bitsArith ⟨a[0]!, a[1]!, a[2]!.toNat⟩ ⟨a[3]! != 0, a[4]!.toNat⟩ a[5]!
+      #[if s.long then 1 else 0, BitVec.ofNat 64 s.held]⟩
   | _ => none
 
 def checkFile (path : String) : IO Bool := do
