@@ -20,3 +20,4 @@ import RcsrCore.TrialsTable.Fronts
 import RcsrCore.Afp
 import RcsrCore.Pareto.Canonical
 import RcsrCore.Qd.Cell
+import RcsrCore.Pareto.Shape
