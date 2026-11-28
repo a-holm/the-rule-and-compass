@@ -278,3 +278,34 @@ fn golden_files_have_the_declared_shape() {
     }
     assert!(formal_vectors::vectors("no_such_model", 5000, 1).is_none());
 }
+
+/// Every field of `ArithLaws` has a test of the same name in `ieee_order_laws.rs`, and no law
+/// test is left without a field.
+#[test]
+fn law_fields_have_tests() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let lean = std::fs::read_to_string(root.join("formal/core/RcsrCore/FlatBound/Interval/Laws.lean")).unwrap();
+    let rust = std::fs::read_to_string(root.join("rcsr-engine/tests/ieee_order_laws.rs")).unwrap();
+    let start = lean.find("structure ArithLaws").expect("structure ArithLaws");
+    let fields: Vec<&str> = lean[start..]
+        .lines()
+        .filter_map(|l| l.strip_prefix("  ").filter(|r| !r.starts_with(' ')).and_then(|r| r.split_once(" : ∀")).map(|p| p.0))
+        .collect();
+    assert_eq!(fields.len(), 18, "fields of ArithLaws: {fields:?}");
+    let mut tests: Vec<&str> = Vec::new();
+    let mut next = false;
+    for l in rust.lines() {
+        if next {
+            if let Some(n) = l.strip_prefix("fn ").and_then(|r| r.split_once('(')).map(|p| p.0) {
+                tests.push(n);
+            }
+        }
+        next = l == "#[test]";
+    }
+    for f in &fields {
+        assert!(tests.contains(f), "law {f} has no test");
+    }
+    for t in &tests {
+        assert!(fields.contains(t) || *t == "model_constants", "test {t} names no law");
+    }
+}
