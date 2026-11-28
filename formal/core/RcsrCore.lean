@@ -12,5 +12,6 @@ import RcsrCore.Cpcv
 import RcsrCore.Lockbox
 import RcsrCore.Intervals.Bounds
 import RcsrCore.TrialsTable.Fronts
+import RcsrCore.Afp
 import RcsrCore.Pareto.Canonical
 import RcsrCore.Qd.Cell

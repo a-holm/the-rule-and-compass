@@ -42,6 +42,32 @@ close = "}"
 sha256 = "1bd768d2ee288a38894c3d74a9672667b4be141d816a59457a4edc6b8e4ddcea"
 
 [[model]]
+id = "afp_fronts"
+project = "P2"
+lean = "formal/core/RcsrCore/Afp.lean"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/afp.rs"
+anchor = "fn dominates(a: &Point, ia: usize, b: &Point, ib: usize) -> bool {"
+close = "}"
+sha256 = "e7868186bcc6a9dc5c46e892b8d49548d2d11ef3f9ad6af9bb6c15c6e4b4d325"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/afp.rs"
+anchor = "pub fn fronts(points: &[Point]) -> Vec<Vec<usize>> {"
+close = "}"
+sha256 = "1e0d397fc759565d53e70b977529a5c48fd82a36fef4bf84a6aaa4bde23bc138"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/search.rs"
+anchor = "fn afp_points(inds: &[Ind]) -> Vec<afp::Point> {"
+close = "}"
+sha256 = "42b85c2f75a721e07118ec3eb9150fb9ccd8619d31c7d21b78870679dc48553a"
+
+[[model]]
 id = "canonicalize"
 project = "P2"
 lean = "formal/core/RcsrCore/Pareto/Canonical.lean"
