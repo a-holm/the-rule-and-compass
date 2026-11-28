@@ -201,6 +201,404 @@ close = "}"
 sha256 = "a4871db8710f55ced38458b79d72529139eb610b5ae451f6606320f82d2e35b7"
 
 [[model]]
+id = "intervals_reaches"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals.lean"
+vectors = "intervals_reaches"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn reaches(start: i64, end: i64, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "27a01df44f493536373a9cc2041f5a8ce1f641dcdacc794ce4981c2fe7937a04"
+
+[[model]]
+id = "intervals_interval_reaches"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals.lean"
+vectors = "intervals_interval_reaches"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn interval_reaches(start: i64, end: i64, a: i64, b: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "86c07475675767929ccbbd472d5d5bc4f5bfada93229ab953db5cde48bbd4b2f"
+
+[[model]]
+id = "intervals_inside"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals.lean"
+vectors = "intervals_inside"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub(crate) fn inside(v: &[(i64, i64)], t: i64) -> bool {"
+close = "}"
+sha256 = "1b02307365ddde06ba275114775b2be3841fb13df2a205e05728de858afb4a9d"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/data.rs"
+anchor = "let at = |v: &[(i64, i64)], ts: i64| v.partition_point(|&(a, _)| a <= ts) - 1;"
+sha256 = "c0e15bcb8cbf3d30088985b72d575ce960ec41d2e47634fbbdf01c124bc44aac"
+
+[[model]]
+id = "intervals_role"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals.lean"
+vectors = "intervals_role"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn new(declared: Declared, purge: i64, embargo: i64, embargo_source: EmbargoSource, embargo_column: Option<String>) -> IntervalSplit {"
+close = "}"
+sha256 = "f7faba78c81f99b18ebc244fa0d17115b438844523290c62bd9dccc02d85b717"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn role(&self, t: i64) -> Option<Role> {"
+close = "}"
+sha256 = "2f3098f1e4e4e3407484465f860fad8aa7e240d33ad9bd07e0b8be8e050e7734"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub(crate) fn inside(v: &[(i64, i64)], t: i64) -> bool {"
+close = "}"
+sha256 = "1b02307365ddde06ba275114775b2be3841fb13df2a205e05728de858afb4a9d"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn reaches(start: i64, end: i64, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "27a01df44f493536373a9cc2041f5a8ce1f641dcdacc794ce4981c2fe7937a04"
+
+[[model]]
+id = "intervals_effective"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals.lean"
+vectors = "intervals_effective"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn new(declared: Declared, purge: i64, embargo: i64, embargo_source: EmbargoSource, embargo_column: Option<String>) -> IntervalSplit {"
+close = "}"
+sha256 = "f7faba78c81f99b18ebc244fa0d17115b438844523290c62bd9dccc02d85b717"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn effective(&self, role: Role) -> Vec<(i64, i64)> {"
+close = "}"
+sha256 = "11b6547d3ee5e415bf40e88a84443250a024dde868ef6b50d95782ea2815b33c"
+
+[[model]]
+id = "intervals_window_in_sample"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals.lean"
+vectors = "intervals_window_in_sample"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn window_in_sample(kept: &[(i64, i64)], start: i64, end: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "b48380c1b6ab6f2b9550682ab002d2bdf375ae6e015e1cfdefd5a6278e3ac732"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn interval_reaches(start: i64, end: i64, a: i64, b: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "86c07475675767929ccbbd472d5d5bc4f5bfada93229ab953db5cde48bbd4b2f"
+
+[[model]]
+id = "intervals_table_check"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals/Effective.lean"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn validate(&self) -> Result<(), String> {"
+close = "}"
+sha256 = "dd5744f6fe359cd46abb1252a3b049bc4fd45664d408f37b51f8f05d172a2081"
+
+[[model]]
+id = "intervals_bounds"
+project = "P1"
+lean = "formal/core/RcsrCore/Intervals/Bounds.lean"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn reaches(start: i64, end: i64, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "27a01df44f493536373a9cc2041f5a8ce1f641dcdacc794ce4981c2fe7937a04"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn interval_reaches(start: i64, end: i64, a: i64, b: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "86c07475675767929ccbbd472d5d5bc4f5bfada93229ab953db5cde48bbd4b2f"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn effective(&self, role: Role) -> Vec<(i64, i64)> {"
+close = "}"
+sha256 = "11b6547d3ee5e415bf40e88a84443250a024dde868ef6b50d95782ea2815b33c"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub const MAX_SECONDS: i64 = 1 << 40;"
+sha256 = "82f9e321f6c6c810b8939ec4cbf3f5c082b4ca50f414b6659ade6a13855f2b3f"
+
+[[model]]
+id = "lockbox_box"
+project = "P1"
+lean = "formal/core/RcsrCore/Lockbox.lean"
+vectors = "lockbox_box"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn check(&self, start: i64, end: i64) -> Result<(), String> {"
+close = "}"
+sha256 = "41437e5983a4c8b42813cc36e2c29dc3a3e846d8decd7762817feff5d6726ab4"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn contains(&self, ts: i64) -> bool {"
+close = "}"
+sha256 = "20964bb05f9f3bb4c805803c138a6e2cff97b0fbd185ff63a97b42fcbd5486e0"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn reaches(&self, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "a4043f5f9986c253a9be417f0fd2c02b6b2c6b3e876fd415c730f031d4d56494"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn first_reaching(&self, purge: i64) -> i64 {"
+close = "}"
+sha256 = "6c8e5b7cedc23f9b0bf405f527c14e97e903fb5c2a8c10a4bc717a3d67ae7da2"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn reaches(start: i64, end: i64, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "27a01df44f493536373a9cc2041f5a8ce1f641dcdacc794ce4981c2fe7937a04"
+
+[[model]]
+id = "lockbox_guard"
+project = "P1"
+lean = "formal/core/RcsrCore/Lockbox.lean"
+vectors = "lockbox_guard"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "fn boxes(&self) -> impl Iterator<Item = &Lockbox> {"
+close = "}"
+sha256 = "4e036fcfa1496c3976668612d10dff68b9c68fdaa2dcb5b7b6b2e6d5c6f63512"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn check(&self, what: &str, start: i64, end: i64) -> Result<(), String> {"
+close = "}"
+sha256 = "de7a3e036bac7f5b4ba43e9aa5144d86d869a40c85c45cd5605baf1937db5070"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn check_times(&self, what: &str, times: &[i64]) -> Result<Overlap, String> {"
+close = "}"
+sha256 = "d9b952e32f4428e49f37ab814bf47f4bee678628dc175f7cc5f2ee7c901992ed"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn overlap_reaching<I>(&self, times: I, purge: i64, embargo: i64) -> Overlap"
+close = "}"
+sha256 = "d15cd019f870f387bb72ff79dcb678e90a0f3c1ab7af8a87c353518c1b169119"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn overlaps(&self) -> bool {"
+close = "}"
+sha256 = "d36454ec78668ec799c9af12b5db1e5547c03de444c0f644091a925b5bf0034d"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn reaches(&self, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "a4043f5f9986c253a9be417f0fd2c02b6b2c6b3e876fd415c730f031d4d56494"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn reaches(start: i64, end: i64, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "27a01df44f493536373a9cc2041f5a8ce1f641dcdacc794ce4981c2fe7937a04"
+
+[[model]]
+id = "lockbox_declared"
+project = "P1"
+lean = "formal/core/RcsrCore/Lockbox.lean"
+vectors = "lockbox_declared"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn check_times(&self, side: &str, time_name: &str, times: &[i64], purge: i64) -> Result<Overlap, String> {"
+close = "}"
+sha256 = "84630a9cbda7f2f3f399c09a1a000e84b4ee9b6938ccf5e6204f832e568e6bb5"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "fn check_range("
+close = "}"
+sha256 = "a42670ef219656ac45f7a3086dffb94b51f3188925d3cee6df2f57e471c2de5c"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn overlap_reaching<I>(&self, times: I, purge: i64, embargo: i64) -> Overlap"
+close = "}"
+sha256 = "d15cd019f870f387bb72ff79dcb678e90a0f3c1ab7af8a87c353518c1b169119"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn overlaps(&self) -> bool {"
+close = "}"
+sha256 = "d36454ec78668ec799c9af12b5db1e5547c03de444c0f644091a925b5bf0034d"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/lockbox.rs"
+anchor = "pub fn reaches(&self, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "a4043f5f9986c253a9be417f0fd2c02b6b2c6b3e876fd415c730f031d4d56494"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/intervals.rs"
+anchor = "pub fn reaches(start: i64, end: i64, t: i64, purge: i64, embargo: i64) -> bool {"
+close = "}"
+sha256 = "27a01df44f493536373a9cc2041f5a8ce1f641dcdacc794ce4981c2fe7937a04"
+
+[[model]]
+id = "cpcv_hole"
+project = "P1"
+lean = "formal/core/RcsrCore/Cpcv.lean"
+vectors = "cpcv_hole"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "fn floor_day(t: i64) -> i64 {"
+close = "}"
+sha256 = "22e31c0565d6ccac9aa48e426e6951ce35d0f1f3808f7216dc31ee15f8811912"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "fn ceil_day(t: i64) -> i64 {"
+close = "}"
+sha256 = "3384f67146d43d1d06556f607d8ded110205af01bd964c4f88cbd263b1cb53b3"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "pub fn hole(l: &Locked, purge: i64) -> (i64, i64) {"
+close = "}"
+sha256 = "21cfc2015478f08021f4d57e1a3f298fe5bd73987279fdaad345684c3f70e1ca"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "const DAY: i64 = 86_400;"
+sha256 = "b119ed6fe8dc3c99cf6ba42042ad47ef7c851cd245957d4f2b8145592b2e342c"
+
+[[model]]
+id = "cpcv_usable"
+project = "P1"
+lean = "formal/core/RcsrCore/Cpcv.lean"
+vectors = "cpcv_usable"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "fn subtract(pieces: &[(i64, i64)], za: i64, zb: i64) -> Vec<(i64, i64)> {"
+close = "}"
+sha256 = "d4cb0b938df6a14552e7425d927e94ef1cc9c016a1a78fafff078c29e016b17c"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "pub fn usable(start: i64, end: i64, holes: &[(i64, i64)]) -> Vec<(i64, i64)> {"
+close = "}"
+sha256 = "1b891d9c8bc4858472149f8ec9c415495823b2adc429de85d4920b8ccdee642a"
+
+[[model]]
+id = "cpcv_slice"
+project = "P1"
+lean = "formal/core/RcsrCore/Cpcv.lean"
+vectors = "cpcv_slice"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "pub(crate) fn slice(pieces: &[(i64, i64)], lo: i64, hi: i64) -> Vec<(i64, i64)> {"
+close = "}"
+sha256 = "9b53b2666be18228ec91374ede5307c6cebd14db5021c08151086d868e4f40f4"
+
+[[model]]
+id = "cpcv_groups"
+project = "P1"
+lean = "formal/core/RcsrCore/Cpcv.lean"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "pub fn calendar_groups(pieces: &[(i64, i64)], n: usize) -> Result<Vec<Group>, String> {"
+close = "}"
+sha256 = "e7db4cfdfeb5367ce04f3e603fbbb7443239e97380d7e179452550510ad1e88d"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "pub(crate) fn slice(pieces: &[(i64, i64)], lo: i64, hi: i64) -> Vec<(i64, i64)> {"
+close = "}"
+sha256 = "9b53b2666be18228ec91374ede5307c6cebd14db5021c08151086d868e4f40f4"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/cpcv.rs"
+anchor = "const DAY: i64 = 86_400;"
+sha256 = "b119ed6fe8dc3c99cf6ba42042ad47ef7c851cd245957d4f2b8145592b2e342c"
+
+[[model]]
 id = "qd_insert"
 project = "P2"
 lean = "formal/core/RcsrCore/Qd/Cell.lean"

@@ -13,7 +13,26 @@ pub const GOLDEN_COUNT: usize = 4096;
 /// Seed of the committed golden files.
 pub const GOLDEN_SEED: u64 = 0x5eed_0001;
 /// Models with a generator, in file order.
-pub const MODELS: &[&str] = &["cmp_error", "ulps_step", "f64_add", "f64_sub"];
+pub const MODELS: &[&str] = &[
+    "cmp_error",
+    "ulps_step",
+    "f64_add",
+    "f64_sub",
+    "intervals_reaches",
+    "intervals_interval_reaches",
+    "intervals_inside",
+    "intervals_role",
+    "intervals_effective",
+    "intervals_window_in_sample",
+    "lockbox_box",
+    "lockbox_guard",
+    "lockbox_declared",
+    "cpcv_hole",
+    "cpcv_usable",
+    "cpcv_slice",
+];
+
+mod split;
 
 const SIGN: u64 = 0x8000_0000_0000_0000;
 const TOP: u64 = 0x7ff0_0000_0000_0000;
@@ -238,7 +257,15 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "cmp_error" => Some(b * b + 4 * d),
         "f64_add" | "f64_sub" => Some(b * b + 4 * d),
         "ulps_step" => Some(b * directed_steps().len() + 4 * d),
-        _ => None,
+        _ => split::directed_len(model),
+    }
+}
+
+/// The text after `sig=` in the header of a file of `model`.
+pub fn sig(model: &str) -> Option<&'static str> {
+    match model {
+        "cmp_error" | "ulps_step" | "f64_add" | "f64_sub" => Some("w,w->w"),
+        _ => split::sig(model),
     }
 }
 
@@ -248,6 +275,15 @@ pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
     if count < directed_len(model)? {
         return None;
     }
+    if let Some(rows) = split::lines(model, count, seed) {
+        let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);
+        for r in &rows {
+            text.push_str(r);
+            text.push('\n');
+        }
+        writeln!(text, "end {}", rows.len()).expect("write to a String");
+        return Some(text);
+    }
     let rows = match model {
         "cmp_error" => cmp_error_rows(count, seed),
         "f64_add" => f64_arith_rows(f64_add_row, count, seed),
@@ -255,7 +291,7 @@ pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
         "ulps_step" => ulps_step_rows(count, seed),
         _ => return None,
     };
-    let mut text = format!("rcsr-vec 1 {model} sig=w,w->w\n");
+    let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);
     for r in &rows {
         writeln!(text, "{:016x} {:016x} {:016x}", r[0], r[1], r[2]).expect("write to a String");
     }
