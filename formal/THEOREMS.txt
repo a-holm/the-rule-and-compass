@@ -1,3 +1,13 @@
+Rcsr.Afp.Dom_asymm kernel
+Rcsr.Afp.Dom_equal_points kernel
+Rcsr.Afp.Dom_irrefl kernel
+Rcsr.Afp.Dom_trans kernel
+Rcsr.Afp.Point.mk.inj kernel
+Rcsr.Afp.Point.mk.injEq kernel
+Rcsr.Afp.Point.mk.sizeOf_spec kernel
+Rcsr.Afp.dom_iff kernel
+Rcsr.Afp.edge_iff kernel
+Rcsr.Afp.totalLt_iff_key kernel
 Rcsr.Cpcv.Locked.mk.inj kernel
 Rcsr.Cpcv.Locked.mk.injEq kernel
 Rcsr.Cpcv.Locked.mk.sizeOf_spec kernel
