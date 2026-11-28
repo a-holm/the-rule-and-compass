@@ -138,6 +138,36 @@ A hash update without one of the two statements is a review failure.
 
 `formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`. elan installs it. A toolchain change is its own issue and re-runs every proof.
 
+## Gate
+
+`verksted/_tools/formal.sh <worktree> <tag>` runs every Lean-side check once on an integration tip. Stage `03_full_gate` calls it after `gate.sh`. A pull request runs only the Rust lint `formal_sync`; it needs no Lean.
+
+Steps, in order. Every step runs even when an earlier one failed.
+
+| Step | Check |
+|---|---|
+| toolchain | `formal/core/lean-toolchain` and `formal/math/lean-toolchain` (when present) are identical |
+| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in `Audit.lean`; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean` |
+| build | `lake build --wfail` |
+| audit | `lake env lean --run Audit.lean` exits 0 |
+| inventory | the audit output equals `formal/THEOREMS.txt` |
+| replay | `lake env leanchecker <module>`, one call per module, no retry |
+| golden | `rcsr_model_check formal/vectors/golden/*.vec` |
+| bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 100,000 vectors per model, seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
+
+Lean and cargo commands run through the build slot. The script prints `<step>: ok` or `<step>: FAILED (rc=<n>)` per step, then
+
+```
+formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mathlib=<revision or none>
+tested: <sha>
+```
+
+It writes `<tag>-formal.log` and `<tag>-formal-theorems.txt` to the gates directory. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
+
+Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed).
+
+The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
+
 ## What is proven
 
 | Rust function | Lean module | Theorems | Limit |
@@ -151,6 +181,7 @@ A hash update without one of the two statements is a review failure.
 | `floor_day`, `ceil_day`, `hole`, `subtract`, `usable`, `slice`, group bounds of `calendar_groups` in `rcsr-engine/src/cpcv.rs` | `RcsrCore/Cpcv.lean` | `hole_covers_reach`, `usable_clear_of_locked`, `usable_chain`, `mem_slice`, `slice_disjoint`, `slice_cover`, `groupBound_mono` | interval functions only; `generate`, the partition into `n` groups and the combinatorics are not proven; model on unbounded integers; not tied to the Rust text before #1512 |
 | `Lockbox::check`, `contains`, `reaches`, `first_reaching`, `Guard::check`, `Guard::check_times`, `Declared::check_times` in `rcsr-engine/src/lockbox.rs` | `RcsrCore/Lockbox.lean` | `check_no_row_inside`, `guard_checkTimes_ok_iff`, `declared_checkTimes_ok_iff`, `reaches_iff_firstReaching`, `guard_open` | armed guards only; the construction of guards and the call sites are not proven; model on unbounded integers |
 | `pareto_fronts`, `nan_low` in `rcsr-engine/src/trials_table.rs` | `RcsrCore/TrialsTable/Fronts.lean` | `paretoFrontsK_total`, `paretoFrontsK_first`, `paretoFrontsK_equal_rows`, `rowDom_lex` | values are read through the order key (`key_lt_iff_sval_lt` ties the key to the value order of doubles); fronts after the first are characterised only by the loop; no permutation law |
+| `afp::dominates`, `afp::fronts` in `rcsr-engine/src/afp.rs` | `RcsrCore/Afp.lean` | `Dom_irrefl`, `Dom_trans`, `Dom_asymm`, `Dom_equal_points`, `edge_iff` | the loop theorems are in #1528; `crowding`, `survivors` and `tournament` are not modelled; the caller maps a NaN error to `+inf` (assumption span `afp_points`) |
 | `ulps_step` in `rcsr-engine/src/flat_bound/rows.rs`, its device copy `rc_ulps` in `rcsr-engine/src/cuda/check_rows.h` | `RcsrCore/FlatBound/Rows.lean` | `inf_fixed`, `not_nan`, `key_spec`, `key_int_raw`, `key_int`, `key_bounds`, `mono`, `strict_up`, `strict_down`, `device_eq_host`, `rc_add_no_overflow`, `step_one_next_up`, `step_minus_one_next_down`, `compose_up`, `zero_step`, `step_keeps_non_nan`, `step_one_key`, `step_minus_one_key`, `step_up_not_neg_inf`, `step_down_not_pos_inf`, `succ_step`, `pred_step`, `ofNat_toInt`, `step_iter_next_up`, `step_iter_next_down` | all 2^64 inputs and every `i64` step; `ulps_step(-0.0, 0)` is `+0.0` and the smallest negative subnormal steps up to `+0.0` where `next_up` gives `-0.0` (`zero_step`, `step_one_next_up`): no proof may assume that `ulps_step` keeps the sign of a zero; `rc_ulps` is modelled as source text, not as compiled code; the Rust function is tied to the model by vectors and the span hash; `step_iter_next_up` and `step_iter_next_down` hold for a finite start and `n <= 64` and compare keys, so a zero may differ in sign; `succ_step` and `pred_step` hold up to 2^62 steps |
 | order key of a double (`Prim.key`) | `RcsrCore/FloatOrder.lean` | `mag_strictMono`, `mag_lt_iff`, `mag_zero`, `magBits_lt`, `key_eq`, `key_lt_iff_sval_lt`, `key_eq_iff` | the key is strictly monotone in the exact value of a double in both directions (`sval` is the value times 2^1074; for infinities and NaN patterns it is an order-preserving stand-in, so a caller that needs a value adds `isFinite`); two bit patterns share a key exactly when they are equal or both are zeros; IEEE 754 arithmetic (rounding of `+`, `*`, `/`, `sqrt`, libm) is not covered |
 | row interval rules of `rcsr-engine/src/flat_bound/rows.rs` (`point`, `dn`, `up`, `join_nan`, `clean`, `div` and the other row rules), the device copy in `rcsr-engine/src/cuda/check_rows.h` | `RcsrCore/FlatBound/Interval/Order.lean`, `RcsrCore/FlatBound/Interval/Laws.lean`, `RcsrCore/FlatBound/Interval/Rules.lean`, `RcsrCore/FlatBound/Interval/Basic.lean` | `key_range`, `key_nan`, `key_fneg`, `isNaN_fneg`, `key_fabs`, `isNaN_fabs`, `step_nan`, `step_key`, `step_inf`, `key_GUARD`, `key_EXP_LIMIT`, `feq_iff`, `flt_iff`, `fle_iff`, `point_sound`, `contains_nanRow`, `contains_full`, `wf_nanRow`, `wf_full`, `joinNan_eq_nmax` | definitions and basic lemmas only; the soundness of each rule is not proven here; every arithmetic law is a field of `ArithLaws`; the model is tied to `rows.rs` by review only, the span manifest entry and the vectors are not in place yet |
