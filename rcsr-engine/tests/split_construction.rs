@@ -27,6 +27,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "IntervalSplit::new(d, self.purge, self.embargo, EmbargoSource::Flag, None)",
         "the vector generator builds splits that are not well-formed on purpose, to compare role and effective on them (#1512)",
     ),
+    ("src/formal_vectors/split.rs", "fn split(&self) -> IntervalSplit {", "a return type, not a construction (#1512)"),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
