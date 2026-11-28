@@ -71,7 +71,7 @@ theorem insNat_perm (x : Nat) (l : List Nat) : (insNat x l).Perm (x :: l) := by
   induction l with
   | nil => exact List.Perm.refl _
   | cons y t ih =>
-    unfold insNat
+    show (if x ≤ y then x :: y :: t else y :: insNat x t).Perm (x :: y :: t)
     split
     · exact List.Perm.refl _
     · exact (ih.cons y).trans (List.Perm.swap x y t)
@@ -85,10 +85,10 @@ theorem sortNat_perm (xs : List Nat) : (sortNat xs).Perm xs := by
 
 theorem insNat_sorted (x : Nat) (l : List Nat) (h : l.Pairwise (· ≤ ·)) : (insNat x l).Pairwise (· ≤ ·) := by
   induction l with
-  | nil => simp [insNat]
+  | nil => exact List.pairwise_singleton _ x
   | cons y t ih =>
     rw [List.pairwise_cons] at h
-    unfold insNat
+    show (if x ≤ y then x :: y :: t else y :: insNat x t).Pairwise (· ≤ ·)
     split
     · rename_i hxy
       rw [List.pairwise_cons]
@@ -105,7 +105,7 @@ theorem insNat_sorted (x : Nat) (l : List Nat) (h : l.Pairwise (· ≤ ·)) : (i
 
 theorem sortNat_sorted (xs : List Nat) : (sortNat xs).Pairwise (· ≤ ·) := by
   induction xs with
-  | nil => simp [sortNat]
+  | nil => exact List.Pairwise.nil
   | cons x t ih => exact insNat_sorted x (sortNat t) ih
 
 /-! ### Edges and counters -/
