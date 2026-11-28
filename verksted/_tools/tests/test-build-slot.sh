@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib/machine.sh"
 . "$HERE/lib/fakes.sh"
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+trap '[ -z "${HOLD_PID:-}" ] || kill "$HOLD_PID" 2> /dev/null; rm -rf "$T"' EXIT
 export VCLOCK=$T/clock
 fails=0
 check() {
@@ -19,7 +19,7 @@ check() {
 }
 
 mkdir -p "$T/fake" "$T/m" "$T/slots"
-cp "$HERE/../machine/build-slot.sh" "$T/m/"
+cp "${RCSR_TEST_BUILD_SLOT:-$HERE/../machine/build-slot.sh}" "$T/m/build-slot.sh"
 printf '#!/bin/sh\nexit 1\n' > "$T/m/desktop-busy.sh"
 S=$T/m/build-slot.sh
 fake_clock "$T/fake"
@@ -78,6 +78,33 @@ vclock_reset
 out=$(RCSR_BUILD_SLOT_DIR=$T/slots-link RCSR_BUILD_SLOTS=1 slot bash -c "$inner" 2> "$T/err"); rc=$?
 check symlink-inner "$out" inner=0
 check symlink-line "$(grep -c 'nested in slot1.lock' "$T/err")" 1
+
+# fd8-other-slot-dir: fd 8 on a slot-named file in another directory takes the normal path
+mkdir -p "$T/other-slots"
+vclock_reset
+out=$( exec 8> "$T/other-slots/slot1.lock"; RCSR_BUILD_SLOTS=1 slot bash -c 'echo ran' 2> "$T/err" ); rc=$?
+check fd8-other-slot-dir-out "$out" ran
+check fd8-other-slot-dir-held "$(grep -c 'slot 1/1 held' "$T/err")" 1
+check fd8-other-slot-dir-nested "$(grep -c 'nested in' "$T/err")" 0
+
+# fd8-held-elsewhere: fd 8 on slot 1 whose lock another open file description holds; the call must not run in it
+vclock_reset
+hold "exec 9> $(printf %q "$T/slots/slot1.lock") && flock 9"; check fd8-held-elsewhere-holder $? 0
+out=$( exec 8> "$T/slots/slot1.lock"; RCSR_BUILD_SLOTS=2 slot bash -c 'echo ran' 2> "$T/err" ); rc=$?
+release
+check fd8-held-elsewhere-out "$out" ran
+check fd8-held-elsewhere-slot2 "$(grep -c 'slot 2/2 held' "$T/err")" 1
+check fd8-held-elsewhere-nested "$(grep -c 'nested in' "$T/err")" 0
+
+# nested-keeps-lock: the nested command keeps the slot after its parent job ended, until it ends itself
+vclock_reset
+mkfifo "$T/up" "$T/go"
+( RCSR_BUILD_SLOTS=1 slot bash -c "bash '$S' bash -c 'echo up > \"$T/up\"; read -r _ < \"$T/go\"' & exit 0" > /dev/null 2> "$T/err" ) &
+read -r _ < "$T/up"
+flock -n "$T/slots/slot1.lock" true; check nested-keeps-lock-held $? 1
+echo go > "$T/go"
+flock -w 20 "$T/slots/slot1.lock" true; check nested-keeps-lock-freed $? 0
+check nested-keeps-lock-line "$(grep -c 'nested in slot1.lock' "$T/err")" 1
 
 # plain: one call, no job around it
 vclock_reset
