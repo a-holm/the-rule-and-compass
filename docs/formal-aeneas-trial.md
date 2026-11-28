@@ -31,7 +31,7 @@ Notes that qualify the table:
 
 - Proof minutes are wall time between the first edit and the green check of each group, read from file and log times. An automated agent wrote the proofs; the numbers say nothing about a human author.
 - `floor_day`, `ceil_day`, `hole` and `usable` have green theorems, but only against models of `div_euclid` and `Vec::retain` that the trial writes itself. The rule keeps them because those two models are not in the allowed list.
-- `binomial` and `overlap_seconds` have no model in `formal/core`. The `binomial` theorem is stated against `Nat.choose` of Mathlib. The `overlap_seconds` theorem is stated against a model written in the trial. Both rows follow the letter of the rule; the follow-up issue decides whether a theorem against a model outside `formal/core` is enough.
+- `binomial` and `overlap_seconds` have no model in `formal/core`. The `binomial` theorem is stated against `Nat.choose` of Mathlib. The `overlap_seconds` theorem is stated against a model written in the trial. Both rows follow the letter of the rule; the follow-up issue decides whether a theorem against a model outside `formal/core` is enough. `combinations` and `assignment` have no model in `formal/core` either: for these four functions "adopt" adds an extracted model and "keep" leaves the function without a model; no hand-written model is replaced.
 - For T3 and T4 the trial shows "translates" only. No theorem about `inside`, `role`, `window_in_sample` or `combinations` exists, and `partition_point` and `Iterator::any` are axioms without a body in the trial package.
 
 ## Versions
@@ -74,39 +74,39 @@ The copied functions differ from `ad228547`, the commit the issue was written ag
 
 ## Commands
 
-`T` is the scratch directory `/mnt/lager/tmp/rcsr-aeneas-trial`. `SLOT` is the shared build slot with 2 slots and the CPU set `2,3,6,7`. Lean and Aeneas run under `taskset -c 2,3,6,7 nice -n 10`. Each log is copied to `/mnt/lager/tmp/rcsr-gates/issue1513-aeneas-<name>.log`; the trial sources (crate, scripts, extracted Lean, proofs, Lake files) are in `/mnt/lager/tmp/rcsr-gates/issue1513-aeneas-trial-src.tar.gz`.
+`T` is the scratch directory `/mnt/lager/tmp/rcsr-aeneas-trial`. `SLOT` is the shared build slot with 2 slots and the CPU set `2,3,6,7`. Lean and Aeneas run under `taskset -c 2,3,6,7 nice -n 10`. `charon` stands for `$T/dl/aeneas/charon` and `aeneas` for `$T/dl/aeneas/aeneas`. Charon runs with `RUSTUP_HOME=$T/rustup CARGO_HOME=$T/cargo-home` (script `run-charon.sh`). Lake runs in `$T/proofs` with `$HOME/.elan/bin` first on `PATH`. Each log is copied to `/mnt/lager/tmp/rcsr-gates/issue1513-aeneas-<name>.log`; the trial sources (crate, scripts, extracted Lean, proofs, Lake files) are in `/mnt/lager/tmp/rcsr-gates/issue1513-aeneas-trial-src.tar.gz`.
 
 | Step | Command | Exit | Log name |
 |---|---|---|---|
 | Trial crate | `bash $T/copy-spans.sh <worktree>/rcsr-engine > $T/split-trial/src/lib.rs` | 0, 16 hash lines | `spans` |
 | Image | `docker pull nixos/nix:2.36.0` | 0 | `docker-pull-nix` |
-| Binaries | `gh release download nightly-2026.11.28-b434e6e -R AeneasVerif/aeneas -p aeneas-linux-x86_64.tar.gz`, then `tar -xzf` | 0 | none (hash in Versions) |
+| Binaries | `gh release download nightly-2026.11.28-b434e6e -R AeneasVerif/aeneas -p aeneas-linux-x86_64.tar.gz -D $T/dl/tar`, then `tar -xzf $T/dl/tar/aeneas-linux-x86_64.tar.gz -C $T/dl/aeneas` | 0 | none (hash in Versions) |
 | Aeneas options | `aeneas -help` | 0 | `aeneas-help` |
 | Toolchain | `RUSTUP_HOME=$T/rustup rustup toolchain install nightly-2026-11-25 --profile minimal -c rustc-dev -c llvm-tools -c rust-src --no-self-update` | 0 | `rustup-nightly` |
 | Lake package | `lake update` in `$T/proofs` (fetches Aeneas, Mathlib and the Mathlib cache) | 0 | `lake-update` |
 | Charon, run 1, whole crate | `$SLOT charon cargo --preset=aeneas` in `$T/split-trial` | 0 | `charon-run1-all` |
 | Aeneas, run 1, whole crate | `aeneas -backend lean -split-files -dest $T/out $T/split-trial/split_trial.llbc` | 1 | `aeneas-run1-all` |
 | Aeneas, run 1 again with diagnostics | the same with `-no-progress-bar -print-error-emitters -print-error-diagnostics` | 1 | `aeneas-run1-diag` |
-| Charon, run 2, `effective` behind the Cargo feature `t4-effective` | `$SLOT charon cargo --preset=aeneas` | 0 | `charon-run2-no-effective` |
+| Charon, run 2, `effective` behind the Cargo feature `t4-effective` | `$SLOT charon cargo --preset=aeneas` in `$T/split-trial` | 0 | `charon-run2-no-effective` |
 | Aeneas Lean library | `$SLOT lake build Aeneas` | 0, 3611 jobs | `lake-build-aeneas` |
-| Aeneas, run 2 | `aeneas -backend lean -split-files -no-progress-bar -dest $T/out ...` | 0 | `aeneas-run2-no-effective` |
+| Aeneas, run 2 | `aeneas -backend lean -split-files -no-progress-bar -dest $T/out $T/split-trial/split_trial.llbc` | 0 | `aeneas-run2-no-effective` |
 | Lean build of run 2 | `lake build SplitTrial` | 1 | `lake-build-extracted-as-is` |
 | Aeneas, run 3 | run 2 plus `-filter-trait-methods` | 0 | `aeneas-run3-filter-trait-methods` |
 | Lean build of run 3, templates unchanged | `lake build SplitTrial` | 0, 3621 jobs | `lake-build-extracted-run3` |
-| External models per function | `lake env lean Axioms.lean` (`#print axioms` on the 15 definitions) | 0 | `print-axioms-extracted` |
-| Placeholder check | `lake env lean Red.lean` (a theorem closed by `sorry`) | 0, warning `declaration uses sorry`, `sorryAx` in the axiom list | `red-sorry-placeholder` |
+| External models per function | `lake env lean $T/scratch-lean/Axioms.lean` (`#print axioms` on the 15 definitions of run 3, templates unchanged) | 0 | `print-axioms-extracted` |
+| Placeholder check | `lake env lean $T/scratch-lean/Red.lean` (a theorem closed by `sorry`) | 0, warning `declaration uses sorry`, `sorryAx` in the axiom list | `red-sorry-placeholder` |
 | Refinement theorems | `lake build` | 0, 3641 jobs | `lake-build-refine` |
-| Axioms of the theorems | `lake env lean AxiomsRefine.lean` | 0 | `print-axioms-refine` |
-| `sorry` count | `grep -c sorry` over the extracted and proof files | 0 in each of the 9 files | `grep-sorry-axiom` |
+| Axioms of the theorems | `lake env lean $T/scratch-lean/AxiomsRefine.lean` | 0 | `print-axioms-refine` |
+| `sorry` count | `grep -c sorry SplitTrial/Refine*.lean SplitTrial/Funs*.lean SplitTrial/Types*.lean` | 1 (no match), count 0 in each of the 9 files | `grep-sorry-axiom` |
 | Probe without `assignment`: Charon | `$SLOT charon cargo --preset=aeneas` in `$T/probe-noassign` | 0 | `charon-probe-noassign` |
-| Probe without `assignment`: Aeneas, default options | `aeneas -backend lean -split-files -no-progress-bar -dest ...` | 0 | `aeneas-probe-noassign` |
+| Probe without `assignment`: Aeneas, default options | `aeneas -backend lean -split-files -no-progress-bar -dest $T/out-probe-noassign $T/probe-noassign/probe_noassign.llbc` | 0 | `aeneas-probe-noassign` |
 | Probe without `assignment`: Lean build | `lake build ProbeNoassign` | 0, 3621 jobs | `lake-build-ProbeNoassign` |
 | Probe `effective` variants: Charon | `$SLOT charon cargo --preset=aeneas` in `$T/probe-effective` | 0 | `charon-probe-effective` |
-| Probe `effective` variants: Aeneas, default options | `aeneas -backend lean -split-files -no-progress-bar -print-error-emitters -dest ...` | 0 after 842 s | `aeneas-probe-effective` |
+| Probe `effective` variants: Aeneas, default options | `aeneas -backend lean -split-files -no-progress-bar -print-error-emitters -dest $T/out-probe-effective $T/probe-effective/probe_effective.llbc` | 0 after 842 s | `aeneas-probe-effective` |
 | Probe `effective` variants: Lean build | `lake build ProbeEffective` | 1 | `lake-build-ProbeEffective` |
-| Probe `effective` variants: Aeneas with `-filter-trait-methods` | as above plus the option | 0 after 687 s | `aeneas-probe-effective-ftm` |
+| Probe `effective` variants: Aeneas with `-filter-trait-methods` | `aeneas -backend lean -split-files -no-progress-bar -filter-trait-methods -dest $T/out-probe-effective-ftm $T/probe-effective/probe_effective.llbc` | 0 after 687 s | `aeneas-probe-effective-ftm` |
 | Probe `effective` variants: Lean build | `lake build ProbeEffective` | 0, 3621 jobs | `lake-build-ProbeEffective-ftm` |
-| Probe `effective` variants: external models | `lake env lean AxiomsProbe.lean` | 0 | `print-axioms-probe-effective` |
+| Probe `effective` variants: external models | `lake env lean $T/scratch-lean/AxiomsProbe.lean` | 0 | `print-axioms-probe-effective` |
 
 Charon prints one warning in both runs: `cargo miri setup failed ... falling back to rustc's default sysroot`, because the `miri` component of the `rust-toolchain` file is not installed. The run continues and writes the LLBC file.
 
@@ -130,7 +130,7 @@ Refinement theorems, in `proofs/SplitTrial/Refine*.lean` of the trial package (5
 Facts the theorems make explicit:
 
 - `reaches` and `interval_reaches` are total on all of `i64`: the `i128` arithmetic of #1467 cannot overflow, and the theorem needs no bound.
-- `floor_day` fails in the Aeneas model for the 55808 smallest values of `i64` (`t < -106751991167300 * 86400`): the product `t.div_euclid(DAY) * DAY` leaves `i64`. The theorem assumes the simpler bound `i64::MIN + 86399 <= t`. The bound checks `bounded_stamp` and `bounded_span` at the command-line entry of `cpcv.rs` keep real inputs far from that range; `hole` and `floor_day` themselves do not check.
+- `floor_day` fails in the Aeneas model for the 55808 smallest values of `i64` (`t < -106751991167300 * 86400`): the product `t.div_euclid(DAY) * DAY` leaves `i64`. The theorem assumes the simpler bound `i64::MIN + 86399 <= t`. The bound checks `bounded_stamp` and `bounded_span` at the command-line entry of `cpcv.rs` keep real inputs far from that range; `hole` and `floor_day` themselves do not check. Issue #1555 tracks this defect of `floor_day`.
 - The Aeneas model of `Vec::push` fails at `usize::MAX` elements, so every theorem about a function that pushes carries a length hypothesis.
 
 ## What failed
@@ -144,7 +144,7 @@ Compiler source: interp/InterpBorrowsCore.ml, line 1492
 [Warn ] Could not translate the body of function 'split_trial::{split_trial::IntervalSplit}::effective because of previous error
 ```
 
-Lines 162 to 164 of the trial crate are the statement `if role == Role::Train { zones.extend(d.validation.iter().map(...)); }`. Aeneas exits 1 and still writes all four Lean files; the other 15 functions are present and `effective` has the body `sorry`. Moving `effective` behind a Cargo feature gives exit 0 (run 2).
+Lines 162 to 164 of the run 1 crate (before `effective` moves behind the feature) are the statement `if role == Role::Train { zones.extend(d.validation.iter().map(...)); }`. Aeneas exits 1 and still writes all four Lean files; the other 15 functions are present and `effective` has the body `sorry`. Moving `effective` behind a Cargo feature gives exit 0 (run 2).
 
 Lean build of run 2 (Aeneas default options):
 

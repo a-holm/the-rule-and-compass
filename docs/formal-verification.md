@@ -2,7 +2,7 @@
 
 ## What this is
 
-Lean 4 models of single Rust functions, with machine-checked theorems. A model is written by hand. The proofs are about the model, not about the Rust code. The Aeneas trial of #1513 translates 15 of the 16 integer split functions to Lean mechanically, and its rule adopts extraction for 10 of them and keeps the hand-written model for 6: see [formal-aeneas-trial.md](formal-aeneas-trial.md).
+Lean 4 models of single Rust functions, with machine-checked theorems. A model is written by hand. The proofs are about the model, not about the Rust code. The Aeneas trial of #1513 translates 15 of the 16 integer split functions to Lean mechanically. Its adoption rule gives 10 of them "adopt" and 6 "keep"; no extracted model is in `formal/core`: see [formal-aeneas-trial.md](formal-aeneas-trial.md).
 
 ## Layout
 
