@@ -10,6 +10,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 T=$(mktemp -d)
 trap '[ -z "${HOLD_PID:-}" ] || kill "$HOLD_PID" 2> /dev/null; rm -rf "$T"' EXIT
 export VCLOCK=$T/clock
+unset RCSR_BUILD_SLOTS RCSR_BUILD_SLOTS_DISCORD RCSR_CPUS RCSR_CPUS_DISCORD
 fails=0
 check() {
   if [ "$2" != "$3" ]; then
