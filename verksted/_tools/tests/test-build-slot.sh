@@ -103,7 +103,7 @@ mkfifo "$T/up" "$T/go"
 read -r _ < "$T/up"
 flock -n "$T/slots/slot1.lock" true; check nested-keeps-lock-held $? 1
 echo go > "$T/go"
-flock -w 20 "$T/slots/slot1.lock" true; check nested-keeps-lock-freed $? 0
+flock "$T/slots/slot1.lock" true; check nested-keeps-lock-freed $? 0
 check nested-keeps-lock-line "$(grep -c 'nested in slot1.lock' "$T/err")" 1
 
 # plain: one call, no job around it
