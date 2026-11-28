@@ -3,6 +3,10 @@ import RcsrCore.ErrorOrder
 import RcsrCore.FlatBound.Planes
 import RcsrCore.FlatBound.Rows
 import RcsrCore.FloatOrder
+import RcsrCore.FlatBound.Interval.Order
+import RcsrCore.FlatBound.Interval.Laws
+import RcsrCore.FlatBound.Interval.Rules
+import RcsrCore.FlatBound.Interval.Basic
 import RcsrCore.Pareto.Order
 import RcsrCore.Intervals
 import RcsrCore.Intervals.Effective
