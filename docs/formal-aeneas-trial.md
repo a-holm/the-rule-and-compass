@@ -184,7 +184,7 @@ Not run: the Nix build of Charon and Aeneas, any container, Charon with the `mir
 | Total, first command to last green theorem | 1 h 17 min | 11 GB of scratch |
 | Probes after the last theorem, with one slot wait of 76 min | 1 h 46 min | none |
 
-Hours per step: setup until `charon`, `aeneas` and the Aeneas library work, 0.8 h (of which about 0.65 h is slot waiting); the last extraction runs and the builds of the extracted files, 0.05 h; refinement proofs, 0.4 h. The total is 1.3 h, under the 8 h box. No stop rule ends the trial; tier T4 is reached and does not fail as a tier.
+Hours per step: setup until `charon`, `aeneas` and the Aeneas library work, 0.8 h (of which about 0.65 h is slot waiting); the last extraction runs and the builds of the extracted files, 0.05 h; refinement proofs, 0.4 h; probes, 1.8 h (of which 1.3 h is slot waiting). The total is 3.1 h, under the 8 h box. No stop rule ends the trial; tier T4 is reached and does not fail as a tier.
 
 Costs that weigh against adoption:
 
