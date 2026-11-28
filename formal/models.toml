@@ -155,6 +155,32 @@ close = "}"
 sha256 = "bf84a03090f6bccbde1f266f8c0bc4c344505e940d5c1dd48e648c5ef17df77a"
 
 [[model]]
+id = "f64_add"
+project = "P3"
+lean = "formal/core/RcsrCore/F64.lean"
+vectors = "f64_add"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/formal_vectors.rs"
+anchor = "fn f64_add_row(a: u64, b: u64) -> [u64; 3] {"
+close = "}"
+sha256 = "f89762445be388ead258f23e32f4b85957b7febc8e9d1c0682b2a18a2fde177b"
+
+[[model]]
+id = "f64_sub"
+project = "P3"
+lean = "formal/core/RcsrCore/F64.lean"
+vectors = "f64_sub"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/formal_vectors.rs"
+anchor = "fn f64_sub_row(a: u64, b: u64) -> [u64; 3] {"
+close = "}"
+sha256 = "dc045fa612c09b5d2ad1c4372719a929313dff29035478964b56f6177788c8e1"
+
+[[model]]
 id = "ulps_step"
 project = "P0"
 lean = "formal/core/RcsrCore/FlatBound/Rows.lean"
