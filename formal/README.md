@@ -8,3 +8,13 @@ lake build --wfail
 lake env lean --run Audit.lean > /tmp/audit.out
 diff /tmp/audit.out ../THEOREMS.txt
 ```
+
+The math package needs Mathlib. Link the shared packages first, then build under the lock:
+
+```sh
+verksted/_tools/formal-packages.sh .
+cd formal/math
+flock "$(readlink -f .lake/packages)/../build.lock" lake build
+lake env lean --run Audit.lean > /tmp/audit-math.out
+diff /tmp/audit-math.out ../THEOREMS.math.txt
+```

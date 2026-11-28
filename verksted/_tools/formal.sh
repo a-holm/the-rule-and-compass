@@ -2,13 +2,15 @@
 # Usage: formal.sh <worktree> <tag>
 # The formal step of the full gate on an integration tip: toolchain check, source rules, Lean build with warnings as
 # errors, trust audit and theorem inventory, kernel replay, golden vectors, bulk vectors from the release build.
+# When formal/math exists: shared Lake packages, Mathlib package build (no source build of Mathlib), audit, inventory.
 # Every Lean and cargo command runs through the build slot. No network. No skip mode: a missing toolchain is exit 3.
 # The Lean tools come from the directory of machine key ELAN_BIN (override: RCSR_ELAN_BIN).
 # Prints: one line per step `<step>: ok|FAILED`, then
 #   formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mathlib=<revision or none>
 #   tested: <sha>
-# Writes: $D/<tag>-formal.log (every step under a `=== <step> ===` header), $D/<tag>-formal-theorems.txt (the audit output).
-# Exit: 0 every step passed; 1 a step failed; 2 usage; 3 the toolchain or its release is missing.
+# Writes: $D/<tag>-formal.log (every step under a `=== <step> ===` header), $D/<tag>-formal-theorems.txt (the audit output),
+#   $D/<tag>-formal-theorems-math.txt and $D/<tag>-formal-math-build.txt (math package; build output).
+# Exit: 0 every step passed; 1 a step failed; 2 usage; 3 the toolchain or its release is missing, or the math package has no shared Lake packages (formal-packages.sh exit 3).
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 case "${1:-}" in
@@ -59,13 +61,19 @@ note toolchain "$rc"
 rc=0
 echo "=== source-rules ===" >> "$log"
 if grep -rnwE 'sorry|axiom|native_decide|implemented_by|extern|unsafe|csimp|opaque' --include='*.lean' --exclude-dir=.lake "$F" >> "$log"; then rc=1; fi
-if grep -rnw 'bv_decide' --include='*.lean' --exclude-dir=.lake "$F" | grep -v -e "^$CORE/Audit.lean:" -e "^$CORE/RcsrCore/Prim.lean:[0-9]*:macro \"rcsr_bv\"" >> "$log"; then rc=1; fi
+if grep -rnw 'bv_decide' --include='*.lean' --exclude-dir=.lake "$F" | grep -v -e "^$CORE/Audit.lean:" -e "^$F/math/Audit.lean:" -e "^$CORE/RcsrCore/Prim.lean:[0-9]*:macro \"rcsr_bv\"" >> "$log"; then rc=1; fi
 modules=()
 while IFS= read -r f; do
   m=${f#"$CORE"/}; m=${m%.lean}; m=${m//\//.}
   modules+=("$m")
   grep -qx "import $m" "$CORE/RcsrCore.lean" || { echo "$f is not imported by RcsrCore.lean" >> "$log"; rc=1; }
 done < <(find "$CORE/RcsrCore" -name '*.lean' | LC_ALL=C sort)
+if [ -d "$F/math/RcsrMath" ]; then
+  while IFS= read -r f; do
+    m=${f#"$F/math"/}; m=${m%.lean}; m=${m//\//.}
+    grep -qx "import $m" "$F/math/RcsrMath.lean" || { echo "$f is not imported by RcsrMath.lean" >> "$log"; rc=1; }
+  done < <(find "$F/math/RcsrMath" -name '*.lean' | LC_ALL=C sort)
+fi
 note source-rules "$rc"
 
 # 3. build, warnings are errors
@@ -96,10 +104,38 @@ run bulk-build "cd '$C' && CARGO_BUILD_JOBS=2 timeout -k $KILL_AFTER 5400 cargo 
 run bulk-write "'$C/target/release/rcsr-formal-vectors' --bulk '$vec' --count 100000 --seed $seed"
 run bulk "'$check' '$vec'/*.vec"
 
-theorems=$(grep -c . "$inv" 2> /dev/null)
-sat=$(grep -c ' bv_decide$' "$inv" 2> /dev/null)
+# 8. math package: shared packages, build without a source build of Mathlib, audit, inventory
+mathlib=none
+if [ -f "$F/math/lakefile.toml" ]; then
+  mathlib=$(awk '/"rev":/ { gsub(/[",]/, "", $2); rev = $2 } /"name": "mathlib"/ { print substr(rev, 1, 12); exit }' "$F/math/lake-manifest.json" 2> /dev/null)
+  mathlib=${mathlib:-unknown}
+  echo "=== math-packages ===" >> "$log"
+  "${RCSR_FORMAL_PACKAGES:-$(dirname "${BASH_SOURCE[0]}")/formal-packages.sh}" "$W" >> "$log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "math-packages: FAILED (rc=3; no shared Lake packages, see $log)"
+    tail -n 8 "$log" >&2
+    exit 3
+  fi
+  note math-packages "$rc"
+  MATH=$F/math
+  lock=$(dirname "$(readlink -f "$MATH/.lake/packages")")/build.lock
+  mb=$D/$T-formal-math-build.txt
+  mlean="cd '$MATH' && PATH='$ELAN':\$PATH"
+  run math-build "$mlean flock '$lock' timeout -k $KILL_AFTER 3000 lake build > '$mb' 2>&1; rc=\$?; cat '$mb'; [ \$rc -eq 0 ] || exit \$rc; if grep -q 'Built Mathlib\\.' '$mb'; then echo 'math-build: a Mathlib module was built from source'; exit 1; fi; if grep 'warning:' '$mb' | grep -v 'which is designed for use with the module system'; then echo 'math-build: warning other than the allowed Lake line'; exit 1; fi"
+  minv=$D/$T-formal-theorems-math.txt
+  run math-audit "$mlean timeout -k $KILL_AFTER 1500 lake env lean --run Audit.lean > '$minv'"
+  rc=0
+  echo "=== math-inventory ===" >> "$log"
+  diff "$minv" "$F/THEOREMS.math.txt" >> "$log" 2>&1 || rc=1
+  note math-inventory "$rc"
+fi
+
+invs=("$inv"); [ "$mathlib" = none ] || invs+=("$minv")
+theorems=$(cat "${invs[@]}" 2> /dev/null | grep -c .)
+sat=$(cat "${invs[@]}" 2> /dev/null | grep -c ' bv_decide$')
 vectors=$(grep -aE '^[a-z_0-9]+: [0-9]+ vectors, [0-9]+ mismatches$' "$log" | awk '{ n += $2 } END { print n + 0 }')
 mismatches=$(grep -aE '^[a-z_0-9]+: [0-9]+ vectors, [0-9]+ mismatches$' "$log" | awk '{ n += $4 } END { print n + 0 }')
-echo "formal: theorems=${theorems:-0} bv_decide=${sat:-0} vectors=$vectors mismatches=$mismatches lean=$release mathlib=none"
+echo "formal: theorems=${theorems:-0} bv_decide=${sat:-0} vectors=$vectors mismatches=$mismatches lean=$release mathlib=$mathlib"
 echo "tested: $(git -C "$W" rev-parse HEAD)"
 [ "$bad" -eq 0 ] && [ "$mismatches" -eq 0 ] && [ "${theorems:-0}" -gt 0 ] && [ "$vectors" -gt 0 ]
