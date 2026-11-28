@@ -636,3 +636,29 @@ file = "rcsr-engine/src/trading_gpu.rs"
 anchor = "pub struct BandState {"
 close = "}"
 sha256 = "65070ca9dcef74cac375a08b9aac6c29a0e421decb69de4afa1e9c680484bf43"
+
+[[model]]
+id = "canonical_front"
+project = "P2"
+lean = "formal/core/RcsrCore/Search/CanonicalFront.lean"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/search.rs"
+anchor = "fn canonical_front(cap: usize, mut scored: Vec<Sol>) -> Archive {"
+close = "}"
+sha256 = "7df8e97a0602b9c9f92b1edb463445aba683afdd910affb6d2c9533a0bbb34b9"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/pareto.rs"
+anchor = "pub fn new(cap: usize) -> Self {"
+close = "}"
+sha256 = "05b3237eddad653cee32e6b6e4c5c706960d0a9e0671fc06cf6635560ed5f6c1"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/pareto.rs"
+anchor = "fn dominates(a_e: f64, a_c: f64, b_e: f64, b_c: f64) -> bool {"
+close = "}"
+sha256 = "82470fef4d9a6fef7ac03254babf99ab8fc69ae0ada62add3dfe8585f77bef4c"
