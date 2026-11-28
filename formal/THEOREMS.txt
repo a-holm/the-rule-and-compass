@@ -298,6 +298,12 @@ Rcsr.Prim.fold_signed_zero kernel
 Rcsr.Prim.key66_toInt kernel
 Rcsr.Prim.nan_not_finite kernel
 Rcsr.Prim.satAdd_spec bv_decide
+Rcsr.Qd.cellDom_equal_cost_total bv_decide
+Rcsr.Qd.cellInsertBy_antichain kernel
+Rcsr.Qd.cellInsertBy_length kernel
+Rcsr.Qd.cellInsertBy_subset kernel
+Rcsr.Qd.cellShrink_length kernel
+Rcsr.Qd.cellShrink_subset kernel
 Rcsr.TrialsTable.exists_lex_max kernel
 Rcsr.TrialsTable.findIdx_rounds_zero kernel
 Rcsr.TrialsTable.mem_now_iff kernel
