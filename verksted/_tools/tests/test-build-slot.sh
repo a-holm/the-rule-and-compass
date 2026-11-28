@@ -61,6 +61,7 @@ check nested-pause-rc "$rc" 0
 check nested-pause-inner "$out" inner=0
 check nested-pause-waited "$(grep -c 'paused while' "$T/err")" 1
 check nested-pause-polls "$(polls)" 1
+rm -f "$T/PAUSE"
 
 # fd8-other-file: fd 8 on a file outside the slot directory takes the normal path
 vclock_reset
