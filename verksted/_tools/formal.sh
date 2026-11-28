@@ -8,8 +8,7 @@
 # Prints: one line per step `<step>: ok|FAILED`, then
 #   formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mathlib=<revision or none>
 #   tested: <sha>
-# Writes: $D/<tag>-formal.log (every step under a `=== <step> ===` header), $D/<tag>-formal-theorems.txt (the audit output),
-#   $D/<tag>-formal-theorems-math.txt and $D/<tag>-formal-math-build.txt (math package; build output).
+# Writes: $D/<tag>-formal.log (every step under a `=== <step> ===` header), $D/<tag>-formal-theorems.txt (the audit output), $D/<tag>-formal-theorems-math.txt and $D/<tag>-formal-math-build.txt (math package)
 # Exit: 0 every step passed; 1 a step failed; 2 usage; 3 the toolchain or its release is missing, or the math package has no shared Lake packages (formal-packages.sh exit 3).
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
