@@ -144,4 +144,98 @@ theorem key_bounds (v k : W) (h : isFinite v = true) :
   have := key_int_raw v k h
   simp only [key, TOPi]; omega
 
+/-- `f` applied `n` times. -/
+def iter (f : W → W) : Nat → W → W
+  | 0, v => v
+  | n + 1, v => f (iter f n v)
+
+theorem step_keeps_non_nan (v k : W) (h : isNaN v = false) : isNaN (ulpsStep v k) = false := by
+  simp only [ulpsStep, isNaN, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem step_one_key (a b : W) (ha : isNaN a = false) (hi : (a == (TOP ||| SIGN)) = false) (h : fold a = fold b) :
+    fold (ulpsStep a 1#64) = fold (nextUp b) := by
+  simp only [ulpsStep, nextUp, isNaN, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem step_minus_one_key (a b : W) (ha : isNaN a = false) (hi : (a == TOP) = false) (h : fold a = fold b) :
+    fold (ulpsStep a (-1#64)) = fold (nextDown b) := by
+  simp only [ulpsStep, nextDown, isNaN, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem step_up_not_neg_inf (v k : W) (h : isFinite v = true) (hk : (0#64).sle k = true) :
+    (ulpsStep v k == (TOP ||| SIGN)) = false := by
+  simp only [ulpsStep, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem step_down_not_pos_inf (v k : W) (h : isFinite v = true) (hk : k.sle 0#64 = true) :
+    (ulpsStep v k == TOP) = false := by
+  simp only [ulpsStep, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem succ_step (v k : W) (h0 : (0#64).sle k = true) (h1 : k.slt 0x4000000000000000#64 = true) :
+    ulpsStep v (k + 1#64) = ulpsStep (ulpsStep v k) 1#64 := by
+  simp only [ulpsStep, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem pred_step (v k : W) (h0 : k.sle 0#64 = true) (h1 : (0xc000000000000000#64).slt k = true) :
+    ulpsStep v (k - 1#64) = ulpsStep (ulpsStep v k) (-1#64) := by
+  simp only [ulpsStep, fold, clampTop, satAdd, isFinite, TOP, SIGN] at *
+  rcsr_bv
+
+theorem ofNat_toInt (n : Nat) (hn : n ≤ 64) : (BitVec.ofNat 64 n).toInt = n := by
+  rw [BitVec.toInt_ofNat']
+  apply Int.bmod_eq_of_le <;> omega
+
+/-- `n` steps up are `n` applications of `next_up`, up to the sign of a zero. -/
+theorem step_iter_next_up (v : W) (n : Nat) (hn : n ≤ 64) (h : isFinite v = true) :
+    fold (ulpsStep v (BitVec.ofNat 64 n)) = fold (iter nextUp n v) := by
+  induction n with
+  | zero =>
+    have := zero_step v
+    simp only [iter]
+    rcases this with h1 | ⟨h1, h2⟩
+    · rw [show BitVec.ofNat 64 0 = 0#64 from rfl, h1]
+    · rw [show BitVec.ofNat 64 0 = 0#64 from rfl, h2, h1]; decide
+  | succ n ih =>
+    have ih := ih (by omega)
+    have hk := ofNat_toInt n (by omega)
+    have h0 : (0#64).sle (BitVec.ofNat 64 n) = true := by
+      simp only [BitVec.sle_iff_toInt_le, hk]; simp
+    have h1 : (BitVec.ofNat 64 n).slt 0x4000000000000000#64 = true := by
+      simp only [BitVec.slt_iff_toInt_lt, hk]
+      have : (0x4000000000000000#64).toInt = 4611686018427387904 := by decide
+      rw [this]; omega
+    rw [BitVec.ofNat_add, show BitVec.ofNat 64 1 = 1#64 from rfl, succ_step v _ h0 h1]
+    exact step_one_key _ _ (step_keeps_non_nan v _ (finite_not_nan v h)) (step_up_not_neg_inf v _ h h0) ih
+
+/-- `n` steps down are `n` applications of `next_down`, up to the sign of a zero. -/
+theorem step_iter_next_down (v : W) (n : Nat) (hn : n ≤ 64) (h : isFinite v = true) :
+    fold (ulpsStep v (-(BitVec.ofNat 64 n))) = fold (iter nextDown n v) := by
+  induction n with
+  | zero =>
+    have := zero_step v
+    simp only [iter]
+    rcases this with h1 | ⟨h1, h2⟩
+    · rw [show -(BitVec.ofNat 64 0) = 0#64 from rfl, h1]
+    · rw [show -(BitVec.ofNat 64 0) = 0#64 from rfl, h2, h1]; decide
+  | succ n ih =>
+    have ih := ih (by omega)
+    have hk := ofNat_toInt n (by omega)
+    have hneg : (-(BitVec.ofNat 64 n)).toInt = -(n : Int) := by
+      rw [BitVec.toInt_neg, hk]
+      apply Int.bmod_eq_of_le <;> omega
+    have h0 : (-(BitVec.ofNat 64 n)).sle 0#64 = true := by
+      simp only [BitVec.sle_iff_toInt_le, hneg]; simp
+    have h1 : (0xc000000000000000#64).slt (-(BitVec.ofNat 64 n)) = true := by
+      simp only [BitVec.slt_iff_toInt_lt, hneg]
+      have : (0xc000000000000000#64).toInt = -4611686018427387904 := by decide
+      rw [this]; omega
+    have e : -(BitVec.ofNat 64 (n + 1)) = -(BitVec.ofNat 64 n) - 1#64 := by
+      rw [BitVec.ofNat_add, show BitVec.ofNat 64 1 = 1#64 from rfl]
+      generalize BitVec.ofNat 64 n = x
+      rcsr_bv
+    rw [e, pred_step v _ h0 h1]
+    exact step_minus_one_key _ _ (step_keeps_non_nan v _ (finite_not_nan v h)) (step_down_not_pos_inf v _ h h0) ih
+
 end Rcsr.FlatBound.Rows
