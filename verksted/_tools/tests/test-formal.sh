@@ -218,7 +218,9 @@ check math-ok-packages-call "$(grep -c "^formal-packages $W\$" "$T/calls")" 1
 check math-ok-build-call "$(grep -c '^lake build$' "$T/calls")" 1
 check math-ok-no-wfail-for-math "$(grep -c '^lake build --wfail$' "$T/calls")" 1
 check math-ok-through-slot "$(grep -c '^slot bash -c .*lake build > ' "$T/calls")" 1
-check math-ok-slot-calls "$(grep -c '^slot ' "$T/calls")" 10
+check math-ok-slot-calls "$(grep -c '^slot ' "$T/calls")" 11
+check math-ok-replays "$(sort "$T/replays" | tr '\n' ' ')" "leanchecker RcsrCore.Alpha leanchecker RcsrCore.Prim leanchecker RcsrMath.Basic "
+has math-ok-replay-step "$T/out" '^math-replay-RcsrMath.Basic: ok$'
 check math-ok-lock-file "$(test -f "$T/shared/pk/build.lock" && echo yes)" yes
 has math-ok-flock-timeout "$T/timeouts" '^3000 lake build$'
 check math-ok-audit-file "$(cat "$T/gates/t1-formal-theorems-math.txt")" "Rcsr.Math.m kernel"
@@ -252,6 +254,10 @@ run FAKE_MATH_AUDIT="$T/math-audit-extra"; r=$?
 check math-inventory-differs "$r" 1
 has math-inventory-differs-step "$T/out" '^math-inventory: FAILED$'
 has math-inventory-differs-build "$T/out" '^math-build: ok$'
+
+run FAKE_REPLAY_CRASH=RcsrMath.Basic; r=$?
+check math-replay-crash "$r" 1
+has math-replay-crash-step "$T/out" '^math-replay-RcsrMath.Basic: FAILED \(rc=139\)$'
 
 printf 'theorem g : True := trivial\n' > "$W/formal/math/RcsrMath/Gamma.lean"
 run; r=$?

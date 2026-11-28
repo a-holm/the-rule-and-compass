@@ -197,6 +197,7 @@ Steps, in order. Every step runs even when an earlier one failed, except that `m
 | math-build | `lake build` in `formal/math` under `flock`; fails on a nonzero exit, a `Built Mathlib.` line or a warning other than the one allowed Lake line |
 | math-audit | `lake env lean --run Audit.lean` in `formal/math` exits 0 |
 | math-inventory | the math audit output equals `formal/THEOREMS.math.txt` |
+| math-replay | `lake env leanchecker <module>` for each module under `formal/math/RcsrMath/`, no retry |
 
 Lean and cargo commands run through the build slot. The script prints `<step>: ok` or `<step>: FAILED (rc=<n>)` per step, then
 

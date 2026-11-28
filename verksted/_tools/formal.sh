@@ -2,7 +2,7 @@
 # Usage: formal.sh <worktree> <tag>
 # The formal step of the full gate on an integration tip: toolchain check, source rules, Lean build with warnings as
 # errors, trust audit and theorem inventory, kernel replay, golden vectors, bulk vectors from the release build.
-# When formal/math exists: shared Lake packages, Mathlib package build (no source build of Mathlib), audit, inventory.
+# When formal/math exists: shared Lake packages, Mathlib package build (no source build of Mathlib), audit, inventory, kernel replay.
 # Every Lean and cargo command runs through the build slot. No network. No skip mode: a missing toolchain is exit 3.
 # The Lean tools come from the directory of machine key ELAN_BIN (override: RCSR_ELAN_BIN).
 # Prints: one line per step `<step>: ok|FAILED`, then
@@ -129,6 +129,10 @@ if [ -f "$F/math/lakefile.toml" ]; then
   echo "=== math-inventory ===" >> "$log"
   diff "$minv" "$F/THEOREMS.math.txt" >> "$log" 2>&1 || rc=1
   note math-inventory "$rc"
+  while IFS= read -r f; do
+    m=${f#"$F/math"/}; m=${m%.lean}; m=${m//\//.}
+    run "math-replay-$m" "$mlean timeout -k $KILL_AFTER 900 lake env leanchecker $m"
+  done < <(find "$F/math/RcsrMath" -name '*.lean' | LC_ALL=C sort)
 fi
 
 invs=("$inv"); [ "$mathlib" = none ] || invs+=("$minv")
