@@ -11,6 +11,7 @@ formal/
   .gitignore          ignores .lake/
   README.md           build commands
   THEOREMS.txt        theorem inventory
+  THEOREMS.math.txt   theorem inventory of the math package
   models.toml         source-span manifest of the models
   vectors/golden/     tracked golden vector files, written by rcsr-formal-vectors
   core/               Lake package rcsr_core, no Mathlib
@@ -31,6 +32,13 @@ formal/
     RcsrCore/FlatBound/Interval/Unary.lean  soundness of neg, abs and square, the shared head unaryNan
     Audit.lean        trust audit program
     Check.lean        rcsr_model_check, replays vector files against the models
+  math/               Lake package rcsr_math, depends on Mathlib and on core by path
+    lean-toolchain    same release as core
+    lakefile.toml
+    lake-manifest.json  tracked, pins every package by commit
+    RcsrMath.lean     root module, imports every module
+    RcsrMath/Basic.lean  link check of the two dependencies
+    Audit.lean        trust audit program, namespace Rcsr.Math
 ```
 
 ## Trust base
@@ -157,26 +165,66 @@ The pull request that changes a span sees `manifest_spans_match_sources` fail. T
 
 A hash update without one of the two statements is a review failure.
 
+## Mathlib package
+
+`formal/math` is a second Lake package, `rcsr_math`. It requires Mathlib and `rcsr_core` (by path, `../core`). Use it for a model or theorem that needs real numbers, `Finset`, permutations or a Mathlib tactic.
+
+Split rule: `core` never imports `math`. A model that needs only `BitVec`, `Int`, `Nat`, `List`, `Array`, `omega`, `simp`, `decide` and the SAT tactic stays in `core`, which has no Mathlib and builds cold in about a minute.
+
+Pin: `lakefile.toml` requires Mathlib by the release tag equal to the toolchain release (`v4.36.0`). The tracked `lake-manifest.json` fixes the commit of all 9 git packages; the `mathlib` entry has `"rev": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"`. `lake update` runs only when the toolchain changes.
+
+Mathlib is never compiled from source on this machine. `lake build` loads prebuilt objects. If its output shows a `Built Mathlib.` line, stop it: the objects are missing or stale. `formal.sh` fails the step `math-build` on such a line.
+
+Network steps, run once per manifest and machine (set `MATHLIB_CACHE_DIR` first; without it the cache goes under the home directory):
+
+```sh
+cd formal/math
+lake update          # writes lake-manifest.json, clones the packages into .lake/packages
+lake exe cache get   # unpacks the prebuilt Mathlib objects
+```
+
+Shared packages: each worktree would otherwise hold its own 7.4 GB copy of `.lake/packages`. The machine key `LEAN_PACKAGES` (override `RCSR_LEAN_PACKAGES`) names a directory on the large volume. The packages of one manifest live in `<LEAN_PACKAGES>/<first 16 hex digits of sha256 of formal/math/lake-manifest.json>/packages/`; the cache key is the manifest hash, not the Mathlib tag, because the manifest pins the 8 other packages too. A manifest change gives a new directory; the old one stays until removed by hand.
+
+`verksted/_tools/formal-packages.sh <worktree>` links `formal/math/.lake/packages` to the shared directory. If the shared directory is missing and `.lake/packages` is a real directory (after the network steps), it moves that directory there and links it. If neither exists it prints the two commands and exits 3. A link to another hash is replaced. It never deletes a shared directory.
+
+Remove the `.lake/packages` link before running `lake update` or editing the manifest by hand: an update through the link would change the shared directory of the old hash. Run `formal-packages.sh` again afterwards.
+
+Lake writes a few small files into the shared packages on a build (`.git/index` of each package, `.hash` files). Builds of one shared directory are serialised with `flock` on `build.lock` next to `packages`. A build by hand uses the same lock:
+
+```sh
+cd formal/math
+flock "$(readlink -f .lake/packages)/../build.lock" lake build
+```
+
+`lake build` runs without `--wfail`. Lake prints one warning for a plain file that imports Mathlib, which is designed for use with the module system. Making the file a `module` fails because `RcsrCore.Prim` is not one. The check that replaces `--wfail`: the build exits 0 and `grep 'warning:' <output> | grep -v 'which is designed for use with the module system'` prints nothing. Every Lean warning has a line and column after the file name, so the filter never hides one.
+
+The audit is `lake env lean --run Audit.lean` in `formal/math`. It lists theorems under `Rcsr.Math` only, and its output equals `formal/THEOREMS.math.txt`. The allow-list is the one of `core`; Mathlib theorems use the three standard names.
+
 ## Toolchain
 
-`formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`. elan installs it. A toolchain change is its own issue and re-runs every proof.
+`formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`; `formal/math/lean-toolchain` is identical. elan installs it. A toolchain change is its own issue, re-runs every proof and updates `formal/math/lake-manifest.json` (a new Mathlib release and a new shared packages directory).
 
 ## Gate
 
 `verksted/_tools/formal.sh <worktree> <tag>` runs every Lean-side check once on an integration tip. Stage `03_full_gate` calls it after `gate.sh`. A pull request runs only the Rust lint `formal_sync`; it needs no Lean.
 
-Steps, in order. Every step runs even when an earlier one failed.
+Steps, in order. Every step runs even when an earlier one failed, except that `math-packages` exits 3 at once when no shared packages exist.
 
 | Step | Check |
 |---|---|
 | toolchain | `formal/core/lean-toolchain` and `formal/math/lean-toolchain` (when present) are identical |
-| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in `Audit.lean`; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean` |
+| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in the two `Audit.lean` files; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean`, every file under `formal/math/RcsrMath/` by `RcsrMath.lean` |
 | build | `lake build --wfail` |
 | audit | `lake env lean --run Audit.lean` exits 0 |
 | inventory | the audit output equals `formal/THEOREMS.txt` |
 | replay | `lake env leanchecker <module>`, one call per module, no retry |
 | golden | `rcsr_model_check formal/vectors/golden/*.vec` |
 | bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 100,000 vectors per model, seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
+| math-packages | runs only when `formal/math/lakefile.toml` exists: `formal-packages.sh` links the shared packages; exit 3 of it is exit 3 of the gate |
+| math-build | `lake build` in `formal/math` under `flock`; fails on a nonzero exit, a `Built Mathlib.` line or a warning other than the one allowed Lake line |
+| math-audit | `lake env lean --run Audit.lean` in `formal/math` exits 0 |
+| math-inventory | the math audit output equals `formal/THEOREMS.math.txt` |
+| math-replay | `lake env leanchecker <module>` for each module under `formal/math/RcsrMath/`, no retry |
 
 Lean and cargo commands run through the build slot. The script prints `<step>: ok` or `<step>: FAILED (rc=<n>)` per step, then
 
@@ -185,11 +233,11 @@ formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mat
 tested: <sha>
 ```
 
-It writes `<tag>-formal.log` and `<tag>-formal-theorems.txt` to the gates directory. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
+It writes `<tag>-formal.log`, `<tag>-formal-theorems.txt` and, with `formal/math`, `<tag>-formal-theorems-math.txt` and `<tag>-formal-math-build.txt` to the gates directory. `mathlib=` is the first 12 hex digits of the Mathlib revision in `formal/math/lake-manifest.json`; `theorems` and `bv_decide` count both inventories. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
 
-Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed).
+Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed) or the math package has no shared packages.
 
-The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
+The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. The key `LEAN_PACKAGES` names the shared packages directory of the math package. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
 
 ## What is proven
 
