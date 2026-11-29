@@ -90,6 +90,7 @@ rm "$STREAMING"
 ```sh
 verksted/_tools/gate.sh "$WT/integration-gpu-hardening" <tag>   # logs: $G/<tag>-{cpu,cuda,bench}.log
 verksted/_tools/formal.sh "$WT/integration-gpu-hardening" <tag>   # the Lean checks of epic #1472; log $G/<tag>-formal.log; exit 3 without ELAN_BIN, the toolchain or (with formal/math) shared Lake packages, no skip mode
+verksted/_tools/bulk-mutants.sh prepare "$S"   # seeded-fault measurement of the bulk vector count (docs/formal-verification.md, Choice of the bulk vector count); scratch dir only, no gate step; commands: bulk-mutants.sh -h
 verksted/_tools/formal-packages.sh <worktree>   # links formal/math/.lake/packages to the shared directory of LEAN_PACKAGES; exit 3 prints the two network commands
 ```
 
