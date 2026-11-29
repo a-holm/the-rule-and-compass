@@ -11,6 +11,7 @@ formal/
   .gitignore          ignores .lake/
   README.md           build commands
   THEOREMS.txt        theorem inventory
+  THEOREMS.math.txt   theorem inventory of the math package
   models.toml         source-span manifest of the models
   vectors/golden/     tracked golden vector files, written by rcsr-formal-vectors
   core/               Lake package rcsr_core, no Mathlib
@@ -31,8 +32,16 @@ formal/
     RcsrCore/FlatBound/Interval/Unary.lean  soundness of neg, abs and square, the shared head unaryNan
     RcsrCore/FlatBound/Interval/Mul.lean  soundness of mul, the shared corner hull corners
     RcsrCore/FlatBound/Interval/Div.lean  soundness of div against the evaluator arm evalDiv, the division guard
+    RcsrCore/FlatBound/Interval/Libm.lean  libm hypotheses, soundness of exp, tanh, logistic and gauss
     Audit.lean        trust audit program
     Check.lean        rcsr_model_check, replays vector files against the models
+  math/               Lake package rcsr_math, depends on Mathlib and on core by path
+    lean-toolchain    same release as core
+    lakefile.toml
+    lake-manifest.json  tracked, pins every package by commit
+    RcsrMath.lean     root module, imports every module
+    RcsrMath/Basic.lean  link check of the two dependencies
+    Audit.lean        trust audit program, namespace Rcsr.Math
 ```
 
 ## Trust base
@@ -159,26 +168,66 @@ The pull request that changes a span sees `manifest_spans_match_sources` fail. T
 
 A hash update without one of the two statements is a review failure.
 
+## Mathlib package
+
+`formal/math` is a second Lake package, `rcsr_math`. It requires Mathlib and `rcsr_core` (by path, `../core`). Use it for a model or theorem that needs real numbers, `Finset`, permutations or a Mathlib tactic.
+
+Split rule: `core` never imports `math`. A model that needs only `BitVec`, `Int`, `Nat`, `List`, `Array`, `omega`, `simp`, `decide` and the SAT tactic stays in `core`, which has no Mathlib and builds cold in about a minute.
+
+Pin: `lakefile.toml` requires Mathlib by the release tag equal to the toolchain release (`v4.36.0`). The tracked `lake-manifest.json` fixes the commit of all 9 git packages; the `mathlib` entry has `"rev": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"`. `lake update` runs only when the toolchain changes.
+
+Mathlib is never compiled from source on this machine. `lake build` loads prebuilt objects. If its output shows a `Built Mathlib.` line, stop it: the objects are missing or stale. `formal.sh` fails the step `math-build` on such a line.
+
+Network steps, run once per manifest and machine (set `MATHLIB_CACHE_DIR` first; without it the cache goes under the home directory):
+
+```sh
+cd formal/math
+lake update          # writes lake-manifest.json, clones the packages into .lake/packages
+lake exe cache get   # unpacks the prebuilt Mathlib objects
+```
+
+Shared packages: each worktree would otherwise hold its own 7.4 GB copy of `.lake/packages`. The machine key `LEAN_PACKAGES` (override `RCSR_LEAN_PACKAGES`) names a directory on the large volume. The packages of one manifest live in `<LEAN_PACKAGES>/<first 16 hex digits of sha256 of formal/math/lake-manifest.json>/packages/`; the cache key is the manifest hash, not the Mathlib tag, because the manifest pins the 8 other packages too. A manifest change gives a new directory; the old one stays until removed by hand.
+
+`verksted/_tools/formal-packages.sh <worktree>` links `formal/math/.lake/packages` to the shared directory. If the shared directory is missing and `.lake/packages` is a real directory (after the network steps), it moves that directory there and links it. If neither exists it prints the two commands and exits 3. A link to another hash is replaced. It never deletes a shared directory.
+
+Remove the `.lake/packages` link before running `lake update` or editing the manifest by hand: an update through the link would change the shared directory of the old hash. Run `formal-packages.sh` again afterwards.
+
+Lake writes a few small files into the shared packages on a build (`.git/index` of each package, `.hash` files). Builds of one shared directory are serialised with `flock` on `build.lock` next to `packages`. A build by hand uses the same lock:
+
+```sh
+cd formal/math
+flock "$(readlink -f .lake/packages)/../build.lock" lake build
+```
+
+`lake build` runs without `--wfail`. Lake prints one warning for a plain file that imports Mathlib, which is designed for use with the module system. Making the file a `module` fails because `RcsrCore.Prim` is not one. The check that replaces `--wfail`: the build exits 0 and `grep 'warning:' <output> | grep -v 'which is designed for use with the module system'` prints nothing. Every Lean warning has a line and column after the file name, so the filter never hides one.
+
+The audit is `lake env lean --run Audit.lean` in `formal/math`. It lists theorems under `Rcsr.Math` only, and its output equals `formal/THEOREMS.math.txt`. The allow-list is the one of `core`; Mathlib theorems use the three standard names.
+
 ## Toolchain
 
-`formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`. elan installs it. A toolchain change is its own issue and re-runs every proof.
+`formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`; `formal/math/lean-toolchain` is identical. elan installs it. A toolchain change is its own issue, re-runs every proof and updates `formal/math/lake-manifest.json` (a new Mathlib release and a new shared packages directory).
 
 ## Gate
 
 `verksted/_tools/formal.sh <worktree> <tag>` runs every Lean-side check once on an integration tip. Stage `03_full_gate` calls it after `gate.sh`. A pull request runs only the Rust lint `formal_sync`; it needs no Lean.
 
-Steps, in order. Every step runs even when an earlier one failed.
+Steps, in order. Every step runs even when an earlier one failed, except that `math-packages` exits 3 at once when no shared packages exist.
 
 | Step | Check |
 |---|---|
 | toolchain | `formal/core/lean-toolchain` and `formal/math/lean-toolchain` (when present) are identical |
-| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in `Audit.lean`; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean` |
+| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in the two `Audit.lean` files; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean`, every file under `formal/math/RcsrMath/` by `RcsrMath.lean` |
 | build | `lake build --wfail` |
 | audit | `lake env lean --run Audit.lean` exits 0 |
 | inventory | the audit output equals `formal/THEOREMS.txt` |
 | replay | `lake env leanchecker <module>`, one call per module, no retry |
 | golden | `rcsr_model_check formal/vectors/golden/*.vec` |
 | bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 100,000 vectors per model, seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
+| math-packages | runs only when `formal/math/lakefile.toml` exists: `formal-packages.sh` links the shared packages; exit 3 of it is exit 3 of the gate |
+| math-build | `lake build` in `formal/math` under `flock`; fails on a nonzero exit, a `Built Mathlib.` line or a warning other than the one allowed Lake line |
+| math-audit | `lake env lean --run Audit.lean` in `formal/math` exits 0 |
+| math-inventory | the math audit output equals `formal/THEOREMS.math.txt` |
+| math-replay | `lake env leanchecker <module>` for each module under `formal/math/RcsrMath/`, no retry |
 
 Lean and cargo commands run through the build slot. The script prints `<step>: ok` or `<step>: FAILED (rc=<n>)` per step, then
 
@@ -187,11 +236,11 @@ formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mat
 tested: <sha>
 ```
 
-It writes `<tag>-formal.log` and `<tag>-formal-theorems.txt` to the gates directory. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
+It writes `<tag>-formal.log`, `<tag>-formal-theorems.txt` and, with `formal/math`, `<tag>-formal-theorems-math.txt` and `<tag>-formal-math-build.txt` to the gates directory. `mathlib=` is the first 12 hex digits of the Mathlib revision in `formal/math/lake-manifest.json`; `theorems` and `bv_decide` count both inventories. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
 
-Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed).
+Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed) or the math package has no shared packages.
 
-The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
+The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. The key `LEAN_PACKAGES` names the shared packages directory of the math package. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
 
 ## What is proven
 
@@ -215,6 +264,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 | row interval rules of `rcsr-engine/src/flat_bound/rows.rs` (`point`, `dn`, `up`, `join_nan`, `clean`, `div` and the other row rules), the device copy in `rcsr-engine/src/cuda/check_rows.h` | `RcsrCore/FlatBound/Interval/Order.lean`, `RcsrCore/FlatBound/Interval/Laws.lean`, `RcsrCore/FlatBound/Interval/Rules.lean`, `RcsrCore/FlatBound/Interval/Basic.lean` | `key_range`, `key_nan`, `key_fneg`, `isNaN_fneg`, `key_fabs`, `isNaN_fabs`, `step_nan`, `step_key`, `step_inf`, `key_GUARD`, `key_EXP_LIMIT`, `feq_iff`, `flt_iff`, `fle_iff`, `point_sound`, `contains_nanRow`, `contains_full`, `wf_nanRow`, `wf_full`, `joinNan_eq_nmax` | definitions and basic lemmas only; the soundness of each rule is not proven here; every arithmetic law is a field of `ArithLaws`; the model is tied to `rows.rs` by review only, the span manifest entry and the vectors are not in place yet |
 | soundness of the row rules `add`, `sub`, `min`, `max`, `greater`, `select` (`if`), `neg`, `abs`, `square` (`finish_nan`, `add`, `sub`, `square_iv`, `unary_nan`, `min_max`, `greater`, `select` and the `neg`, `abs`, `square` arms of `row_iv` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/AddSub.lean`, `RcsrCore/FlatBound/Interval/Select.lean`, `RcsrCore/FlatBound/Interval/Unary.lean` | `add_sound`, `sub_sound`, `minMax_sound`, `greater_sound`, `select_sound`, `neg_sound`, `abs_sound`, `square_sound`, `finishNan_sound`, `unaryNan_sound`, `squareIv_sound` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `sub_nan_iff`, `sub_mono`, `min_key`, `max_key`, `mul_nan_iff`, `mul_mono_left`, `mul_anti_left`, `mul_comm`, `mul_self_nonneg`; `min`, `max` and `greater` model the evaluator arms that return NaN for a NaN operand; `square` is `O.mul x x`; the evaluator arms are restated by hand, the model is tied to `rows.rs` by review only, the vectors are not in place yet |
 | soundness of the row rules `mul` and `div` (`corners`, `mul`, `div` in `rcsr-engine/src/flat_bound/rows.rs`), against the `Mul` and `Div` arms of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Mul.lean`, `RcsrCore/FlatBound/Interval/Div.lean` | `corners_wf`, `corners_keys`, `mul_sound`, `evalDiv_nan_of_nan`, `evalDiv_guard`, `evalDiv_out`, `div_part_sound`, `divS2_flag_keys`, `divS2_cov`, `div_sound` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed; laws used from `ArithLaws`: `min_key`, `max_key`, `mul_nan_iff`, `mul_mono_left`, `mul_anti_left`, `mul_comm`, `div_nan_iff`, `div_mono_num`, `div_anti_num`, `div_den_pos`, `div_den_neg`; `evalDiv` is `NAN` for `fabs y < GUARD` (`1e-12`) and `O.div x y` otherwise; no law divides by a value of key 0, because each divisor part is clamped with `O.min b.hi NEG_GUARD` or `O.max b.lo GUARD`; the possible-NaN flags are `0 * inf` (`containsZero`, `hasInf`), the guard zone and `inf / inf`; the evaluator arms are restated by hand, the model is tied to `rows.rs` by review only, the vectors are not in place yet |
+| soundness of the libm row rules `exp`, `tanh`, `logistic`, `gauss` (`exp_guarded`, `exp_raw`, `tanh`, `logistic`, `gauss` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms `Exp`, `Tanh`, `Logistic`, `Gauss` of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Libm.lean` | `exp_sound`, `tanh_sound`, `logistic_sound`, `gauss_sound`, `expRaw_sound`, `dn_le_value`, `value_le_up`, `one_add_ge_one`, `toInt_neg_of_nonneg` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed, under the libm hypotheses `LibmPair ivf cpuf u.toInt` with `0 <= u.toInt` and `ExpRange` or `TanhRange` (see Libm hypotheses of the row check); the widening `u` is a parameter, `CHECK_ULPS = 64` is one instance; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `add_zero`, `div_nan_iff`, `div_den_pos`, `min_key`, `max_key`, `mul_self_nonneg`, `neg_mul`, and those of `squareIv_sound`; `evalExp` (`+inf` above 700), `evalLogistic` (`1 / (1 + cpuExp (-x))`) and `evalGauss` (`cpuExp ((-x) * x)`) restate the evaluator arms by hand; no theorem says that a libm satisfies the hypotheses; the model is tied to `rows.rs` by review only, the vectors are not in place yet |
 
 ### Interval soundness: model and hypotheses
 
@@ -223,7 +273,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 Three kinds of hypothesis stand behind every later soundness theorem:
 
 - 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. Evidence: the Rust test `ieee_order_laws` (see Float laws: evidence).
-- Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by hypotheses in #1517.
+- Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by the structures `LibmPair`, `ExpRange` and `TanhRange` of `Libm.lean` (see Libm hypotheses of the row check).
 - Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 8 constants and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by review only until #1516 adds the span manifest entry and the vectors. Evidence for the constants: `model_constants` in `ieee_order_laws`.
 
 The widening of `dn` and `up` is a parameter `u`; the tree theorem sets it to `CHECK_ULPS = 64`. No statement can see the sign of a zero, because both zeros have the key 0.
@@ -231,6 +281,24 @@ The widening of `dn` and `up` is a parameter `u`; the tree theorem sets it to `C
 ### Float laws: evidence
 
 The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the Lean constants against the Rust literals. `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
+
+### Libm hypotheses of the row check
+
+The soundness of `exp`, `tanh`, `logistic` and `gauss` in `Libm.lean` rests on 9 hypothesis fields about closed or unverified library code. None of them is proven: glibc and the CUDA libm publish tested error figures, not proven bounds. Each field is an assumption; the evidence column names the issue or test that measures it. `LibmPair ivf cpuf U` relates the function at the interval endpoints (`ivf`: the device libm on the device, the host libm in the mirror, where the pair is `LibmPair f f U`) and the function of the CPU evaluator (`cpuf`, glibc), with a defect of `U` steps of the order key. The theorems take `U = u.toInt` for the widening `u` of `dn` and `up`.
+
+| Field | Statement | Evidence |
+|---|---|---|
+| `LibmPair.nan_cpu` | the CPU function is NaN exactly on NaN | host unit test of the range points in #1501, #1478 |
+| `LibmPair.num_iv` | the endpoint function gives a number on a number | #1488 |
+| `LibmPair.lo` | for `key l <= key x`: `key (ivf l) <= key (cpuf x) + U` | #1477 (host), #1488 (device), with the condition `E_c + E_d + max(E_c, E_d) <= U` of epic #1472, corrected statement 13 |
+| `LibmPair.hi` | for `key x <= key h`: `key (cpuf x) <= key (ivf h) + U` | the same as `lo` |
+| `LibmPair.ovf` | where the endpoint function gives `+inf` at `l`, the CPU function gives `+inf` at every `x` with `key l <= key x` | #1501 (overflow point) |
+| `LibmPair.no_neg_inf` | the endpoint function never gives `-inf` | #1488 |
+| `ExpRange.nonneg` | `0 <= key (cpuExp x)` for a non-NaN `x` | #1501 (the clamp ranges); `libm_stays_inside_the_clamps` does not check it |
+| `ExpRange.le_one` | `key (cpuExp x) <= key 1.0` for a non-NaN `x <= 0` | host test `libm_stays_inside_the_clamps` in `rcsr-engine/src/flat_bound.rs` (a grid on `[-200, 0]`), extended by #1501 |
+| `TanhRange.bound` | `key (-1.0) <= key (cpuTanh x) <= key 1.0` for a non-NaN `x` | the same as `le_one` (a grid on `[-200, 200]`) |
+
+`lo` and `hi` are cross-monotonicity defects: weaker than "both functions are monotone and within `E` ulps of the true value". That ulp error bounds `E_c`, `E_d` with `E_c + E_d + max(E_c, E_d) <= U` imply them is not proven here; that proof needs real numbers and Mathlib (`formal/math`, #1500). `ovf` is used by `dn_le_value`, so formally by all four rules, because `ulps_step` leaves `+inf` in place; an infinite endpoint value is reachable only in `logistic`, since the argument of `exp` is at most 700 in `exp`, at most 0 in `gauss`, and `tanh` is bounded.
 
 ### Device mirrors
 

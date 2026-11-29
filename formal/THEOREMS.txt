@@ -113,6 +113,14 @@ Rcsr.FlatBound.Interval.ArithLaws.mul_self_nonneg kernel
 Rcsr.FlatBound.Interval.ArithLaws.neg_mul kernel
 Rcsr.FlatBound.Interval.ArithLaws.sub_mono kernel
 Rcsr.FlatBound.Interval.ArithLaws.sub_nan_iff kernel
+Rcsr.FlatBound.Interval.ExpRange.le_one kernel
+Rcsr.FlatBound.Interval.ExpRange.nonneg kernel
+Rcsr.FlatBound.Interval.LibmPair.hi kernel
+Rcsr.FlatBound.Interval.LibmPair.lo kernel
+Rcsr.FlatBound.Interval.LibmPair.nan_cpu kernel
+Rcsr.FlatBound.Interval.LibmPair.no_neg_inf kernel
+Rcsr.FlatBound.Interval.LibmPair.num_iv kernel
+Rcsr.FlatBound.Interval.LibmPair.ovf kernel
 Rcsr.FlatBound.Interval.NanSt.certain.sizeOf_spec kernel
 Rcsr.FlatBound.Interval.NanSt.maybe.sizeOf_spec kernel
 Rcsr.FlatBound.Interval.NanSt.no.sizeOf_spec kernel
@@ -124,6 +132,7 @@ Rcsr.FlatBound.Interval.RowIv.mk.inj kernel
 Rcsr.FlatBound.Interval.RowIv.mk.injEq kernel
 Rcsr.FlatBound.Interval.RowIv.mk.sizeOf_spec kernel
 Rcsr.FlatBound.Interval.TOPi_val kernel
+Rcsr.FlatBound.Interval.TanhRange.bound kernel
 Rcsr.FlatBound.Interval.abs_sound bv_decide
 Rcsr.FlatBound.Interval.add_sound bv_decide
 Rcsr.FlatBound.Interval.consts_not_nan kernel
@@ -143,9 +152,12 @@ Rcsr.FlatBound.Interval.div_between_right kernel
 Rcsr.FlatBound.Interval.div_num kernel
 Rcsr.FlatBound.Interval.div_part_sound bv_decide
 Rcsr.FlatBound.Interval.div_sound bv_decide
+Rcsr.FlatBound.Interval.dn_le_value bv_decide
 Rcsr.FlatBound.Interval.evalDiv_guard bv_decide
 Rcsr.FlatBound.Interval.evalDiv_nan_of_nan bv_decide
 Rcsr.FlatBound.Interval.evalDiv_out bv_decide
+Rcsr.FlatBound.Interval.expRaw_sound bv_decide
+Rcsr.FlatBound.Interval.exp_sound bv_decide
 Rcsr.FlatBound.Interval.feq_iff kernel
 Rcsr.FlatBound.Interval.finishNan_sound bv_decide
 Rcsr.FlatBound.Interval.finishNan_wf kernel
@@ -154,6 +166,7 @@ Rcsr.FlatBound.Interval.fle_false kernel
 Rcsr.FlatBound.Interval.fle_iff kernel
 Rcsr.FlatBound.Interval.flt_false kernel
 Rcsr.FlatBound.Interval.flt_iff kernel
+Rcsr.FlatBound.Interval.gauss_sound bv_decide
 Rcsr.FlatBound.Interval.greater_sound kernel
 Rcsr.FlatBound.Interval.isNaN_EXP_LIMIT kernel
 Rcsr.FlatBound.Interval.isNaN_GUARD kernel
@@ -182,6 +195,7 @@ Rcsr.FlatBound.Interval.key_fabs bv_decide
 Rcsr.FlatBound.Interval.key_fneg bv_decide
 Rcsr.FlatBound.Interval.key_nan bv_decide
 Rcsr.FlatBound.Interval.key_range bv_decide
+Rcsr.FlatBound.Interval.logistic_sound bv_decide
 Rcsr.FlatBound.Interval.minMax_sound kernel
 Rcsr.FlatBound.Interval.mul_between_left kernel
 Rcsr.FlatBound.Interval.mul_between_right kernel
@@ -190,6 +204,7 @@ Rcsr.FlatBound.Interval.mul_sound bv_decide
 Rcsr.FlatBound.Interval.neg_sound bv_decide
 Rcsr.FlatBound.Interval.nmax_certain kernel
 Rcsr.FlatBound.Interval.nmax_no kernel
+Rcsr.FlatBound.Interval.one_add_ge_one kernel
 Rcsr.FlatBound.Interval.point_sound kernel
 Rcsr.FlatBound.Interval.select_sound kernel
 Rcsr.FlatBound.Interval.sq_anti_nonpos bv_decide
@@ -201,8 +216,11 @@ Rcsr.FlatBound.Interval.step_key bv_decide
 Rcsr.FlatBound.Interval.step_nan bv_decide
 Rcsr.FlatBound.Interval.strict_state kernel
 Rcsr.FlatBound.Interval.sub_sound bv_decide
+Rcsr.FlatBound.Interval.tanh_sound bv_decide
+Rcsr.FlatBound.Interval.toInt_neg_of_nonneg kernel
 Rcsr.FlatBound.Interval.unaryNan_sound kernel
 Rcsr.FlatBound.Interval.unaryNan_wf kernel
+Rcsr.FlatBound.Interval.value_le_up bv_decide
 Rcsr.FlatBound.Interval.wf_clean kernel
 Rcsr.FlatBound.Interval.wf_full kernel
 Rcsr.FlatBound.Interval.wf_nanRow kernel

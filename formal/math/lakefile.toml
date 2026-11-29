@@ -1,0 +1,19 @@
+name = "rcsr_math"
+version = "0.1.0"
+defaultTargets = ["RcsrMath"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[require]]
+name = "rcsr_core"
+path = "../core"
+
+[[lean_lib]]
+name = "RcsrMath"
