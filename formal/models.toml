@@ -1075,3 +1075,73 @@ role = "mirror"
 file = "rcsr-engine/src/cuda/check_rows.h"
 anchor = "#define RC_CHECK_EXP_LIMIT 700.0"
 sha256 = "23c715780969bf868cbf55d43da4b8a804e6514aa163bd202d6984adcfc14239"
+
+[[model]]
+id = "thresholds_new"
+project = "P3"
+lean = "formal/core/RcsrCore/FlatBound/Classify.lean"
+vectors = "thresholds_new"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn new(threshold: f64, band: f64) -> Option<Self> {"
+close = "}"
+sha256 = "61ca79c6a7fbdec377799040fc167f86f17d670d815a80cab429dc41c1acb0bf"
+
+[[model]]
+id = "classify"
+project = "P3"
+lean = "formal/core/RcsrCore/FlatBound/Classify.lean"
+vectors = "classify"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn classify(v: RowIv, t: Thresholds) -> RowClass {"
+close = "}"
+sha256 = "8f2c188e353fd1e443d9d93b68d641b797d9d689ec58f395e909b94559ea3398"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub enum RowClass {"
+close = "}"
+sha256 = "c1c1d108926476a694eb1188c0b195355f1cda2f9066de21870a80d463ca3876"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "const FULL: f64 = f64::INFINITY;"
+sha256 = "326099f8a4610a5ceb5896c5427913958907b85360f55e81f3890e1bab4d108d"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub const NAN_NO: u8 = 0;"
+sha256 = "f0c743c8cfcca92c2177eb06a44a6a99bc9cc47991171efa000828b977a564bf"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub const NAN_MAYBE: u8 = 1;"
+sha256 = "3ba09ef8e52225cc482f189ee9facdd0f941b04c93c50ff24857f722c7bde2cf"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub const NAN_CERTAIN: u8 = 2;"
+sha256 = "1e0a8be44fb8a8c5a9263705d637f69d9617b8f93064eb25cb528f0d7f35c4d3"
+
+[[model]]
+id = "class_of_value"
+project = "P3"
+lean = "formal/core/RcsrCore/FlatBound/Classify.lean"
+vectors = "class_of_value"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn class_of_value(p: f64, t: Thresholds) -> RowClass {"
+close = "}"
+sha256 = "e5c5e8ca6bc2f26f4722850e3dd1065bc7e2a36a2aea6cee8b8c5650e7577118"
