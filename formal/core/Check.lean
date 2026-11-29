@@ -43,6 +43,63 @@ def parseFields : List Bool → List String → Option (List Field)
     | (_, []) => none
   | _, _ => none
 
+/-! Replay of the interval rules: the model `Ops` instantiated on the native binary64 operations. -/
+
+open Rcsr.FlatBound.Interval in
+def nat2 (f : Float → Float → Float) (a b : W) : W :=
+  (f (Float.ofBits ⟨a⟩) (Float.ofBits ⟨b⟩)).toBits.toBitVec
+
+/-- `f64::min` and `f64::max`: a NaN operand is ignored. -/
+def natMin (a b : Float) : Float := if a.isNaN then b else if b.isNaN then a else if b < a then b else a
+def natMax (a b : Float) : Float := if a.isNaN then b else if b.isNaN then a else if a < b then b else a
+
+open Rcsr.FlatBound.Interval in
+def nativeOps : Ops :=
+  ⟨nat2 (· + ·), nat2 (· - ·), nat2 (· * ·), nat2 (· / ·), nat2 natMin, nat2 natMax⟩
+
+open Rcsr.FlatBound.Interval in
+def stOf (w : W) : NanSt := if w = 0 then .no else if w = 1 then .maybe else .certain
+
+open Rcsr.FlatBound.Interval in
+def stCode : NanSt → W
+  | .no => 0 | .maybe => 1 | .certain => 2
+
+/-- Zero of either sign prints as `+0.0`; the generator does the same. -/
+def normZero (w : W) : W := if key w = 0 then 0 else w
+
+/-- `CHECK_ULPS`. -/
+def checkUlps : W := 64#64
+
+open Rcsr.FlatBound.Interval in
+/-- One rule at the device widening. Fields: opcode, three operand rows (lo, hi, state), the two libm values the
+rule reads at its first and second libm argument. -/
+def runRule (x : Array W) : Array W :=
+  let a : RowIv := ⟨x[1]!, x[2]!, stOf x[3]!⟩
+  let b : RowIv := ⟨x[4]!, x[5]!, stOf x[6]!⟩
+  let c : RowIv := ⟨x[7]!, x[8]!, stOf x[9]!⟩
+  let O := nativeOps
+  let u := checkUlps
+  let lib (first : W) : W → W := fun v => if v = first then x[10]! else x[11]!
+  let r : RowIv :=
+    match x[0]!.toNat with
+    | 2 => addIv O a b
+    | 3 => subIv O a b
+    | 4 => mulIv O a b
+    | 5 => divIv O a b
+    | 9 => unaryNan a (expGuarded O (lib a.lo) u)
+    | 12 => unaryNan a (absBody O)
+    | 13 => unaryNan a (tanhBody O (lib a.lo) u)
+    | 14 => unaryNan a (logisticBody O (lib (fneg a.hi)) u)
+    | 15 => unaryNan a (squareBody O)
+    | 17 => unaryNan a negBody
+    | 18 => unaryNan a (gaussBody O (lib (fneg (squareIv O a.lo a.hi).2)) u)
+    | 30 => minMaxIv O a b true
+    | 31 => minMaxIv O a b false
+    | 32 => selectIv O a b c
+    | 37 => greaterIv a b
+    | _ => nanRow
+  #[normZero r.lo, normZero r.hi, stCode r.nan]
+
 structure Model where
   sig : String
   run : List Field → Option (List Field)
@@ -85,6 +142,7 @@ def model (name : String) : Option Model :=
       let s := TradingGpu.next TradingGpu.bitsArith ⟨a[0]!, a[1]!, a[2]!.toNat⟩ ⟨a[3]! != 0, a[4]!.toNat⟩ a[5]!
       #[if s.long then 1 else 0, BitVec.ofNat 64 s.held])
   | "ulps_step" => some (words "w,w->w" fun a => #[FlatBound.Rows.ulpsStep a[0]! a[1]!])
+  | "row_rule" => some (words "w,w,w,w,w,w,w,w,w,w,w,w->w,w,w" runRule)
   | "intervals_reaches" => some ⟨"w,w,w,w,w->w", fun
       | [.w s, .w e, .w t, .w p, .w m] =>
         some [.w (bit (decide (Intervals.reaches (int s) (int e) (int t) (int p) (int m))))]

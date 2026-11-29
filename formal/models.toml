@@ -662,3 +662,416 @@ file = "rcsr-engine/src/pareto.rs"
 anchor = "fn dominates(a_e: f64, a_c: f64, b_e: f64, b_c: f64) -> bool {"
 close = "}"
 sha256 = "82470fef4d9a6fef7ac03254babf99ab8fc69ae0ada62add3dfe8585f77bef4c"
+
+[[model]]
+id = "row_rules"
+project = "P4"
+lean = "formal/core/RcsrCore/FlatBound/Interval/Rules.lean"
+vectors = "row_rule"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn ulps_step(v: f64, k: i64) -> f64 {"
+close = "}"
+sha256 = "9f32ef666c6e8f447e5ba2c1404365443ca8501abcc8cdd30c732a963aa64425"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub const CHECK_ULPS: i64 = 64;"
+sha256 = "9e4d9ed08b0e11d68e24984904a097afa8d84c5f88d5a509829eef20f05c2382"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "const GUARD: f64 = 1e-12;"
+sha256 = "5c851ddb7913f77e2f2a53ba4646fc1a66deb9285ee477c8d2b35e093dbbc768"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "const EXP_LIMIT: f64 = 700.0;"
+sha256 = "0188f6f9f23e3edd9218a20516cb7b51cd349ed470a3b9d436189297081eaf30"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "const FULL: f64 = f64::INFINITY;"
+sha256 = "326099f8a4610a5ceb5896c5427913958907b85360f55e81f3890e1bab4d108d"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "const NAN_ROW: RowIv = RowIv { lo: -FULL, hi: FULL, nan: NAN_CERTAIN };"
+sha256 = "e3d9c8eb14969172ad3b119ee3412f087b2561c36b741a1e4139fd59338f24cd"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn point(v: f64) -> RowIv {"
+close = "}"
+sha256 = "5b1f2eed2f06377eedf30b80523b535153381df83f100bb57bc819ea6f977455"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn is_point(a: RowIv) -> bool {"
+close = "}"
+sha256 = "e4d69a26a5082cc0ad8b608059bc2541fefafb87bffa7a35b6240bc389caf245"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn dn(v: f64) -> f64 {"
+close = "}"
+sha256 = "38179bb3875cc157b080054d2b76af4e42448f372d39e34e6a39e4b4e2085192"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn up(v: f64) -> f64 {"
+close = "}"
+sha256 = "24d09942153f8de5074e07149aada957dc1e27aade9ac95113fad02db6f8a53b"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn join_nan(a: u8, b: u8) -> u8 {"
+close = "}"
+sha256 = "715192c223d33b570dbac019664e7ca61956f49da2d86f11301ca60f57b2f0aa"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn has_inf(a: RowIv) -> bool {"
+close = "}"
+sha256 = "c9d3ae5e891c3db0dcc9ec06faa310aaa1df616b7a46b8be5611383dd537d4ab"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn contains_zero(a: RowIv) -> bool {"
+close = "}"
+sha256 = "50f2db201a267b9dc5c3700d1fcea0a80a0da1c505623d48f968e9a98b94c413"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn clean(lo: f64, hi: f64) -> (f64, f64) {"
+close = "}"
+sha256 = "59dff46f3b63f49b3da7528525862f07b3b40eafc035c4014635be097a9c5fb0"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn finish_nan(out: RowIv, a: RowIv, b: RowIv, possible: bool) -> RowIv {"
+close = "}"
+sha256 = "060f32924e020f0ffe79907180e46738d5980aa075ab5dee894b2fede43f4f80"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn add(a: RowIv, b: RowIv) -> RowIv {"
+close = "}"
+sha256 = "c9d0f52755e9c83f0340085f84760e4cab619ca12bcbeb003684c35abb964002"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn sub(a: RowIv, b: RowIv) -> RowIv {"
+close = "}"
+sha256 = "bdea5da5b883a9b481e97ff43cb9910b4b5a29275c5f72b378026267ee695d38"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn corners(a: RowIv, b: RowIv, f: impl Fn(f64, f64) -> f64) -> (f64, f64) {"
+close = "}"
+sha256 = "c0acdd1e97eb985b4200d374804ac0f4371a2d6fd9d7e4de55431d19d6aa6d23"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn mul(a: RowIv, b: RowIv) -> RowIv {"
+close = "}"
+sha256 = "d278c9e111c6c77f8e6187a6f7dddecb0beee940033dc9afd8de9968cbbbd47e"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn div(a: RowIv, b: RowIv) -> RowIv {"
+close = "}"
+sha256 = "643c858ddf2f33cdb7ee5734621cfbf218c95e62deb077b7a3384b629f2b0fc9"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub(crate) fn square_iv(lo: f64, hi: f64) -> (f64, f64) {"
+close = "}"
+sha256 = "d5b29489a4aa64121e40184e05a47fda2972bede263d343d9a7759c043a221d5"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn unary_nan(a: RowIv, f: impl Fn(RowIv) -> RowIv) -> RowIv {"
+close = "}"
+sha256 = "a868a93b21a7113cc7769b5c2af919a3b000694908c1dd5db2f7aa3aa6a05bdb"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn exp_guarded(a: RowIv) -> RowIv {"
+close = "}"
+sha256 = "9538cd6b5815bae39cbb547c80949186fad65d196a6a42afdddc7a83d9d13d43"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn exp_raw(lo: f64, hi: f64) -> (f64, f64) {"
+close = "}"
+sha256 = "fef1956dcb86dc86c07d4229c48333aedf2a17d5de8814290a69504ce212332f"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn tanh(a: RowIv) -> RowIv {"
+close = "}"
+sha256 = "90a9d74560e5bfacf947e7ab53f8e40c3343f422586a960add4fa69831e18508"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn logistic(a: RowIv) -> RowIv {"
+close = "}"
+sha256 = "13d19c482b270abd5a316073b968aeb54f58726796fe91e73375603a785919c5"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn gauss(a: RowIv) -> RowIv {"
+close = "}"
+sha256 = "02e54fa4f8bb33c181808216a4cd86e3f2c8472410876be25e3049b15dcd5746"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn min_max(a: RowIv, b: RowIv, is_min: bool) -> RowIv {"
+close = "}"
+sha256 = "26e2fb6735fb90a252149f813056d65593cd7d2f3834a8ce16f025d901a00d6f"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn greater(a: RowIv, b: RowIv) -> RowIv {"
+close = "}"
+sha256 = "666ca1d8b7836d189a69b56c60fc02be8be4d3032909be8cbe0aa7972cfc4726"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "fn select(c: RowIv, t: RowIv, e: RowIv) -> RowIv {"
+close = "}"
+sha256 = "19d4983c6a066e3596a6549f8938d622a5ccef146af726e636dd1752153615a2"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn rule(op: u32, a: RowIv, b: RowIv, c: RowIv) -> RowIv {"
+close = "}"
+sha256 = "ac0640348fcbc0034e5d4874e876ac060f0676c8d2b58dbb2a53b02b0e971485"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ double rc_ulps(double v, int k)"
+close = "}"
+sha256 = "a4871db8710f55ced38458b79d72529139eb610b5ae451f6606320f82d2e35b7"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_iv_nan_row()"
+close = "}"
+sha256 = "06cff30842662ca8ad410dc59127c507e139a720ce78bb5e7218571387bf1edd"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_iv(double lo, double hi, int nan)"
+close = "}"
+sha256 = "ef8e9e56c2b75a54d41eef496a136d6b83d8702a2139ad49baa4441d9d5d15d1"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_iv_point(double v)"
+close = "}"
+sha256 = "8095d7828e0345897a4c7e5685b6f8510300114d1607a48ec2e9efa702aa4531"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ int rc_join_nan(int a, int b)"
+close = "}"
+sha256 = "183f65c008b53e9036de9ed8dab392aeab04db974b0595d085cfddfe60995c59"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ bool rc_has_inf(RcIv a) { return a.lo == -RC_INF || a.hi == RC_INF; }"
+sha256 = "fa54ba7a85a1c434537ef72530d9511577d0d0389b60087cfe769a0f080b010e"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ bool rc_contains_zero(RcIv a) { return a.lo <= 0.0 && a.hi >= 0.0; }"
+sha256 = "4b7e8c7fc3e0ea056650ca0cb3a40457825a0466228e2c41a86fa97c1bfe9ef8"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ bool rc_is_point(RcIv a) { return a.lo == a.hi; }"
+sha256 = "33fb58cbda05a88035454c351bd73f3f0fa07b88b9b24978cc94cac100cedf45"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ double rc_clean_lo(double v) { return isnan(v) ? -RC_INF : v; }"
+sha256 = "a33410056fb675d07c784602910a97c9061c0006b34db7f098dce2b390cdb48b"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ double rc_clean_hi(double v) { return isnan(v) ? RC_INF : v; }"
+sha256 = "e9d1e0d2cbaa82c54ef6a78bea29b6c9c2542ddf2937433549d763b2cb64f71b"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_finish_nan(RcIv out, RcIv a, RcIv b, bool possible)"
+close = "}"
+sha256 = "cafd1cef9102915dba30e397d12fd78674df0d5a4032566423c70b588aaba1f0"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_add(RcIv a, RcIv b)"
+close = "}"
+sha256 = "26403585fa6b1ab8b8314c2d2962472a945f958e9caaacbfdddb20c13f194672"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_sub(RcIv a, RcIv b)"
+close = "}"
+sha256 = "0cdabfb3aa80697b944b2b5783f99940b67f289f7bae5144abe45a1fe137488a"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ void rc_corners(RcIv a, RcIv b, int div, double *lo, double *hi)"
+close = "}"
+sha256 = "4f15fc51bcc4f94044980654bf5f26e64a5cf61bf0fe510c6a1b1c0f16ad1946"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_mul(RcIv a, RcIv b)"
+close = "}"
+sha256 = "cefc7c393fd9e4aed2d8c26fc29be1ba96016e3e9267636a044d26ef3d7107e9"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_div(RcIv a, RcIv b)"
+close = "}"
+sha256 = "985c1c26efd0ea3ee9f2c1a728da64feeee7b4123c840794668b3e4c349a78a7"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ void rc_square_iv(double lo, double hi, double *olo, double *ohi)"
+close = "}"
+sha256 = "658cc3dbdccd0be08106f8163e6ac87a8619cd33c07f57a93d2c20dbffd632fe"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ void rc_exp_raw(double lo, double hi, double *olo, double *ohi)"
+close = "}"
+sha256 = "d00c1c51bf3cfbce06711708ebba56ccc44ebdcae330517dea7c41d5bdaec75d"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_exp_guarded(RcIv a)"
+close = "}"
+sha256 = "750571d8e108514909d241759aae8f0e1f19e490af47eaa9546e6fab1ef51059"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_tanh(RcIv a)"
+close = "}"
+sha256 = "07a4ccc6578e2906bc9c507d3d91fbd501ef85dba89693464b148b557151ed5a"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_logistic(RcIv a)"
+close = "}"
+sha256 = "d2c41e7842bf69f957c7840aa57e59704d11eadad947e0ac06374947667fbcf7"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_gauss(RcIv a)"
+close = "}"
+sha256 = "55f7ae98a53990ed1d698b48c9654bce1a94633ff2aa22811df4f8be171cd58a"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_min_max(RcIv a, RcIv b, bool is_min)"
+close = "}"
+sha256 = "03730633d20bf2661e409c5e6442239f149283ff2760b390c917464ffc39cafe"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_greater(RcIv a, RcIv b)"
+close = "}"
+sha256 = "3fedfb1f08b0bdd1e4c4538a892ebf48e4e763e02a56d3f722cc934357bf0586"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_select(RcIv c, RcIv t, RcIv e)"
+close = "}"
+sha256 = "b372f438ed846950c4b3492b9463b49e05cab44d17754248233886318c62ecdf"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "__device__ __forceinline__ RcIv rc_unary(unsigned int w, RcIv a)"
+close = "}"
+sha256 = "12e8a21821b9bc5cc487399e74f51c2b3aaeb195e73838495a2642aa7bfe9cd1"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "#define RC_CHECK_ULPS 64"
+sha256 = "26af6c90eb26dc6096c3610286393fd4b180554fc5b0f91a46ad0d1244a484a8"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "#define RC_CHECK_GUARD 1e-12"
+sha256 = "54587cf84a8f35d85e32fdef69e5a2496e95dba92d21a5a6ce70a6ecb3caf827"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/cuda/check_rows.h"
+anchor = "#define RC_CHECK_EXP_LIMIT 700.0"
+sha256 = "23c715780969bf868cbf55d43da4b8a804e6514aa163bd202d6984adcfc14239"
