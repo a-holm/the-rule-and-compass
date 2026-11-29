@@ -452,16 +452,30 @@ pub enum RowClass {
 
 /// `enter = threshold + band` and `stay = threshold - band` as the automaton
 /// of `BandParams::next` computes them. A plain book has `enter == stay`.
+/// Invariant: both are finite and `stay <= enter`; `classify` is wrong without it.
 #[derive(Clone, Copy, Debug)]
 pub struct Thresholds {
-    pub enter: f64,
-    pub stay: f64,
+    pub(crate) enter: f64,
+    pub(crate) stay: f64,
 }
 
 impl Thresholds {
     pub fn new(threshold: f64, band: f64) -> Option<Self> {
         let t = Thresholds { enter: threshold + band, stay: threshold - band };
-        (t.enter.is_finite() && t.stay.is_finite() && band >= 0.0).then_some(t)
+        if t.enter.is_finite() && t.stay.is_finite() && band >= 0.0 {
+            debug_assert!(t.stay <= t.enter);
+            Some(t)
+        } else {
+            None
+        }
+    }
+
+    pub fn enter(&self) -> f64 {
+        self.enter
+    }
+
+    pub fn stay(&self) -> f64 {
+        self.stay
     }
 }
 
@@ -612,5 +626,39 @@ mod tests {
         assert_eq!(v.nan, NAN_CERTAIN, "logistic(inf - inf) is NaN");
         let v = row_iv(&w, &|k| if k == 0 { 800.0 } else { 0.0 });
         assert_eq!(v.nan, NAN_NO);
+    }
+
+    #[test]
+    fn thresholds_new_orders_stay_below_enter() {
+        let check = |threshold: f64, band: f64| {
+            let (enter, stay) = (threshold + band, threshold - band);
+            let accept = enter.is_finite() && stay.is_finite() && band >= 0.0;
+            match Thresholds::new(threshold, band) {
+                Some(t) => {
+                    assert!(accept, "{threshold:e} {band:e} accepted");
+                    assert!(t.stay() <= t.enter(), "{threshold:e} {band:e}: stay {:e} enter {:e}", t.stay(), t.enter());
+                    assert_eq!(t.enter().to_bits(), enter.to_bits(), "{threshold:e} {band:e} enter");
+                    assert_eq!(t.stay().to_bits(), stay.to_bits(), "{threshold:e} {band:e} stay");
+                }
+                None => assert!(!accept, "{threshold:e} {band:e} refused"),
+            }
+        };
+        let list = [0.0, -0.0, 1.0, -1.5, 5e-324, 1e-310, 1e300, f64::MAX, f64::MIN, f64::INFINITY, f64::NAN];
+        for threshold in list {
+            for band in list {
+                check(threshold, band);
+            }
+        }
+        let mut s = 1u64;
+        let mut next = || {
+            s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = s;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        for _ in 0..100_000 {
+            check(f64::from_bits(next()), f64::from_bits(next()));
+        }
     }
 }
