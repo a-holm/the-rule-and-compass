@@ -153,13 +153,60 @@ Split models. The 12 models of `intervals.rs`, `lockbox.rs` and the interval lay
 ```sh
 cd rcsr-engine
 cargo run --release --bin rcsr-formal-vectors -- --golden ../formal/vectors/golden
-cargo run --release --bin rcsr-formal-vectors -- --bulk "$T" --count 100000 --seed 7
+cargo run --release --bin rcsr-formal-vectors -- --bulk "$T" --count 400000 --seed 7
 cd ../formal/core
 lake build --wfail
 .lake/build/bin/rcsr_model_check ../vectors/golden/cmp_error.vec "$T/cmp_error.vec"
 ```
 
 `rcsr-formal-vectors` exit codes: 0 written, 1 a file could not be written, 2 usage or a count below the directed set. `rcsr_model_check` prints `<model>: <n> vectors, <m> mismatches` per file and the first 5 mismatching lines on stderr. Exit 0 when every file parses, has the signature of its model, has the right `end` count and every line is reproduced; 1 otherwise; 2 without arguments.
+
+### Choice of the bulk vector count
+
+The gate writes 400,000 bulk vectors per model. The count is the smallest measured size at which every seeded fault of the set below is caught in every run of a 50-seed sample, and the largest size whose cost stays a small part of the formal gate.
+
+The measurement seeds faults into the code and counts what each size catches. `verksted/_tools/bulk-mutants.list` holds 181 single-point behaviour mutants: 153 of the Rust functions that the 18 models call (operator swaps, comparison flips, off-by-one, dropped clamps and guards, sign flips, NaN-state changes) and 28 of the Lean models and the replay (`Rules.lean`, `Check.lean`, `F64.lean`); 16 of the 181 are equivalent (no input changes the output, reason per mutant in `verksted/_tools/bulk-mutants.eq`), which leaves 165. Rust mutants run as schemas: one build holds all of them behind `RCSR_MUT`. The file of a seed at count `n` is the start of the file at count `2n`, so one run at the largest count gives the first differing row of every mutant and answers every smaller count. The Lean replay of the mutated files agrees with that prediction in all 1,520 cells (152 mutants, 10 seeds, 100,000 vectors per model).
+
+| Vectors per model | Bulk file size | Cost against 100,000 | Mutants caught in all 10 seeds (of 165) | Mean detection | Seeds that catch every mutant |
+|---|---|---|---|---|---|
+| 4,096 (golden size) | | | 140 | 89.6% | 0 of 10 |
+| 10,000 | 23 MB | 0.09 | 145 | 93.0% | 0 of 10 |
+| 25,000 | 58 MB | 0.23 | 152 | 96.2% | 0 of 10 |
+| 50,000 | 116 MB | 0.50 | 157 | 97.8% | 0 of 10 |
+| 100,000 | 232 MB | 1.0 | 159 | 98.7% | 0 of 10 |
+| 200,000 | 464 MB | 2.0 | 164 | 99.94% | 9 of 10 |
+| 400,000 | 929 MB | 4.4 | 165 | 100% | 10 of 10 |
+| 1,000,000 | 2.3 GB | 13 | 165 | 100% | 10 of 10 |
+
+Cost is the median of 3 runs of the bulk write plus the replay, pinned to four cores. It grows linearly with the count. The 10 seeds are the first 15 hex digits of 10 consecutive commits of the integration branch, the way `formal.sh` derives its seed.
+
+What the bulk step catches that the golden files do not. The 4,096-row golden size catches 127 of the 139 non-equivalent Rust mutants and 24 of the 26 non-equivalent Lean mutants. The remaining 14 are all in `row_rule`: they change a rule only for inputs such as `-inf + inf` bounds, a zero bound or an all-infinite corner set, which the directed rows do not hold and the seeded rows reach rarely. The first differing row of the four slowest mutants (the one-sided `add` and `sub` NaN conditions) has a mean of about 100,000 rows over 50 seeds, so a size of 100,000 misses such a fault in 37 percent of the runs and 400,000 in 2 percent.
+
+| Vectors per model | Runs (of 50) that catch all 10 hardest mutants |
+|---|---|
+| 50,000 | 2 |
+| 100,000 | 6 |
+| 200,000 | 34 |
+| 300,000 | 46 |
+| 400,000 | 47 |
+| 600,000 | 49 |
+| 800,000 | 50 |
+
+Every other model needs far fewer vectors: all mutants of the 17 other models are caught within 4,517 rows in every seed (`intervals_role` is the largest). Only `row_rule` needs the large count, 295,487 rows in the 10-seed sample and 708,100 in the 50-seed sample. A count per model would cost less than one global count. The generator takes one count for all models, so the global count is the larger of what the models need.
+
+Rerun:
+
+```sh
+verksted/_tools/bulk-mutants.sh prepare "$S"
+(cd "$S/tree/rcsr-engine" && cargo build --release --bin rcsr-formal-vectors)
+verksted/_tools/bulk-mutants.sh scan "$S" 1000000 4 <seed>...
+verksted/_tools/bulk-mutants.sh summary <results> verksted/_tools/bulk-mutants.eq 10000 100000 400000
+verksted/_tools/bulk-mutants.sh lean-build "$S"
+verksted/_tools/bulk-mutants.sh lean-scan "$S" 200000 <seed>...
+verksted/_tools/bulk-mutants.sh time <vectors binary> <checker> "$T" 3 <seed> 100000 400000
+```
+
+`bulk-mutants.sh -h` describes every command. The test `bulk_vectors_are_deterministic_and_prefix_stable` pins the two properties that the method uses, and `verksted/_tools/tests/test-bulk-mutants.sh` tests the runner on a fake generator.
 
 ## When a modelled function changes
 
@@ -226,7 +273,7 @@ Steps, in order. Every step runs even when an earlier one failed, except that `m
 | inventory | the audit output equals `formal/THEOREMS.txt` |
 | replay | `lake env leanchecker <module>`, one call per module, no retry |
 | golden | `rcsr_model_check formal/vectors/golden/*.vec` |
-| bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 100,000 vectors per model, seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
+| bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 400,000 vectors per model, seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
 | math-packages | runs only when `formal/math/lakefile.toml` exists: `formal-packages.sh` links the shared packages; exit 3 of it is exit 3 of the gate |
 | math-build | `lake build` in `formal/math` under `flock`; fails on a nonzero exit, a `Built Mathlib.` line or a warning other than the one allowed Lake line |
 | math-audit | `lake env lean --run Audit.lean` in `formal/math` exits 0 |

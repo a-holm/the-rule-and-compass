@@ -101,7 +101,7 @@ vec=$(mktemp -d "$D/$T-formal-vec.XXXXXX")
 trap 'rm -rf "$vec"' EXIT
 seed=$((16#$(git -C "$W" rev-parse HEAD | cut -c1-15)))
 run bulk-build "cd '$C' && CARGO_BUILD_JOBS=2 timeout -k $KILL_AFTER 5400 cargo build --release --bin rcsr-formal-vectors"
-run bulk-write "'$C/target/release/rcsr-formal-vectors' --bulk '$vec' --count 100000 --seed $seed"
+run bulk-write "'$C/target/release/rcsr-formal-vectors' --bulk '$vec' --count 400000 --seed $seed"
 run bulk "'$check' '$vec'/*.vec"
 
 # 8. math package: shared packages, build without a source build of Mathlib, audit, inventory

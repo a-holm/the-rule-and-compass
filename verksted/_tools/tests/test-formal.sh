@@ -131,7 +131,7 @@ has ok-slot-cargo "$T/calls" '^slot bash -c .*cargo build --release --bin rcsr-f
 
 check ok-replay-per-module "$(sort "$T/replays" | tr '\n' ' ')" "leanchecker RcsrCore.Alpha leanchecker RcsrCore.Prim "
 check ok-replay-calls "$(grep -c '^lake env leanchecker ' "$T/calls")" 2
-has ok-seed "$T/vecbin-calls" " --count 100000 --seed $want_seed\$"
+has ok-seed "$T/vecbin-calls" " --count 400000 --seed $want_seed\$"
 
 run RCSR_ELAN_BIN=; r=$?
 check no-key "$r" 3
