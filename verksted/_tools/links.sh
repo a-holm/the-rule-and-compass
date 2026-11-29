@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: links.sh [--strict]
+# Takes the build slot itself; inside a slot job it runs in the held slot.
 # Builds verksted-check in the build slot, then runs `links` and `walk` on verksted/.
 # --strict adds the index, orphan tool and root route checks. No test lock.
 # Writes: the target/ directory of the crate.

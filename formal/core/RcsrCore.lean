@@ -8,6 +8,9 @@ import RcsrCore.FlatBound.Interval.Order
 import RcsrCore.FlatBound.Interval.Laws
 import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.FlatBound.Interval.Basic
+import RcsrCore.FlatBound.Interval.AddSub
+import RcsrCore.FlatBound.Interval.Select
+import RcsrCore.FlatBound.Interval.Unary
 import RcsrCore.Pareto.Order
 import RcsrCore.Pareto.Insert
 import RcsrCore.Intervals
@@ -18,5 +21,7 @@ import RcsrCore.Lockbox
 import RcsrCore.Intervals.Bounds
 import RcsrCore.TrialsTable.Fronts
 import RcsrCore.Afp
+import RcsrCore.AfpLoop
 import RcsrCore.Pareto.Canonical
 import RcsrCore.Qd.Cell
+import RcsrCore.Search.CanonicalFront
