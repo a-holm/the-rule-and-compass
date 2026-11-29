@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+# Writes: <dir> only (the scratch directory of the command).
 # Usage: bulk-mutants.sh <command> ...
 #   list                              print the mutants and the count per model
 #   apply <tree>                      turn the Rust mutants of the list into schemas inside <tree>
-#   prepare <dir>                     copy HEAD's rcsr-engine to <dir>/tree and turn every Rust mutant of
+#   prepare <dir>                     copy HEAD engine crate to <dir>/tree and turn every Rust mutant of
 #                                     bulk-mutants.list into a schema; build it with the printed command
 #   scan <dir> <count> <jobs> <seed>...   write the reference files and one run per mutant and seed,
 #                                     print `id seed model first_row` (first_row is `-` when identical)
@@ -15,7 +16,7 @@
 # one seed are prefixes of each other as the count grows, so the first differing row of a run at the largest
 # count says which smaller counts catch the mutant. The unmutated Lean checker accepts the original Rust
 # output, so a mutant is caught exactly when its file differs from the reference file.
-# RCSR_ONLY=<regex> limits `scan` to the matching mutant ids. Writes: <dir> only. Needs a built <dir>/tree (see `prepare`) for `scan`.
+# RCSR_ONLY=<regex> limits `scan` to the matching mutant ids. Needs a built <dir>/tree (see `prepare`) for `scan`.
 # Exit: 0 done; 1 a mutant does not apply or a run failed; 2 usage.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -30,6 +31,9 @@ import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.Intervals
 import RcsrCore.Lockbox
 import RcsrCore.Cpcv'
+
+source "$HERE/lib.sh"
+crate_name() { basename "$(crate_dir "$1")"; }
 
 die() { echo "bulk-mutants: $*" >&2; exit "${2:-1}"; }
 
@@ -50,6 +54,7 @@ apply_rust() {
       chomp; next if /^#/ || /^$/;
       my ($id, $models, $file, $occ, $old, $new) = split / \@\@ /, $_, 6;
       next unless defined $new && $file =~ /\.rs$/;
+      $file =~ s{^<crate>/}{$ENV{CRATE}/};
       my ($kk, $n) = split m{/}, $occ;
       $k++;
       push @ids, "$k\t$id\t$models";
@@ -94,10 +99,11 @@ apply_rust() {
 cmd_prepare() {
   local dir=${1:?usage: prepare <dir>}
   local root; root=$(git -C "$HERE" rev-parse --show-toplevel) || die "not in a checkout" 2
+  CRATE=$(crate_name "$root"); export CRATE
   rm -rf "$dir/tree"; mkdir -p "$dir/tree"
-  git -C "$root" archive HEAD rcsr-engine formal docs | tar -x -C "$dir/tree" || die "archive failed"
+  git -C "$root" archive HEAD "$(crate_name "$root")" formal docs | tar -x -C "$dir/tree" || die "archive failed"
   apply_rust "$dir/tree" > "$dir/ids.tsv" || die "a Rust mutant does not apply"
-  cat > "$dir/tree/rcsr-engine/src/mutant.rs" <<'EOF'
+  cat > "$dir/tree/$CRATE/src/mutant.rs" <<'EOF'
 use std::sync::OnceLock;
 
 static SELECTED: OnceLock<u32> = OnceLock::new();
@@ -106,17 +112,17 @@ pub fn on(k: u32) -> bool {
     *SELECTED.get_or_init(|| std::env::var("RCSR_MUT").ok().and_then(|s| s.parse().ok()).unwrap_or(0)) == k
 }
 EOF
-  echo 'pub mod mutant;' >> "$dir/tree/rcsr-engine/src/lib.rs"
-  perl -0777 -i -pe 's/for model in MODELS \{\n/for model in MODELS {\n        if let Ok(only) = std::env::var("RCSR_MODELS") {\n            if !only.split(\x27,\x27).any(|m| m == *model) {\n                continue;\n            }\n        }\n/' "$dir/tree/rcsr-engine/src/bin/rcsr_formal_vectors.rs"
-  grep -q RCSR_MODELS "$dir/tree/rcsr-engine/src/bin/rcsr_formal_vectors.rs" || die "bin patch failed"
+  echo 'pub mod mutant;' >> "$dir/tree/$CRATE/src/lib.rs"
+  perl -0777 -i -pe 's/for model in MODELS \{\n/for model in MODELS {\n        if let Ok(only) = std::env::var("RCSR_MODELS") {\n            if !only.split(\x27,\x27).any(|m| m == *model) {\n                continue;\n            }\n        }\n/' "$dir/tree/$CRATE/src/bin/rcsr_formal_vectors.rs"
+  grep -q RCSR_MODELS "$dir/tree/$CRATE/src/bin/rcsr_formal_vectors.rs" || die "bin patch failed"
   echo "prepared $(wc -l < "$dir/ids.tsv") Rust mutants in $dir/tree"
-  echo "build: cd $dir/tree/rcsr-engine && cargo build --release --bin rcsr-formal-vectors"
+  echo "build: cd $dir/tree/$CRATE && cargo build --release --bin rcsr-formal-vectors"
 }
 
 # One run: scan_one <dir> <count> <ordinal> <id> <models> <seed>
 scan_one() {
   local dir=$1 count=$2 k=$3 id=$4 models=$5 seed=$6
-  local bin=$dir/tree/rcsr-engine/target/release/rcsr-formal-vectors
+  local bin=$dir/tree/$CRATE/target/release/rcsr-formal-vectors
   local tmp; tmp=$(mktemp -d "$dir/run.XXXXXX") || exit 1
   RCSR_MUT=$k RCSR_MODELS=$models taskset -c "$CPUS" nice -n 19 "$bin" --bulk "$tmp" --count "$count" --seed "$seed" > /dev/null || { echo "$id $seed - FAILED"; rm -rf "$tmp"; exit 1; }
   local m out line
@@ -139,7 +145,7 @@ ref_models() {
 cmd_scan() {
   local dir=${1:?usage: scan <dir> <count> <jobs> <seed>...} count=${2:?} jobs=${3:?}
   shift 3
-  local seeds=("$@") bin=$dir/tree/rcsr-engine/target/release/rcsr-formal-vectors
+  local seeds=("$@") bin=$dir/tree/$CRATE/target/release/rcsr-formal-vectors
   [ -x "$bin" ] || die "no built schema binary at $bin; run prepare and build" 2
   mkdir -p "$dir/ref"
   local s
@@ -317,7 +323,7 @@ cmd_time_table() {
 validate_one() {
   local dir=$1 count=$2 k=$3 id=$4 models=$5 seed=$6
   local tmp; tmp=$(mktemp -d "$dir/val.XXXXXX") || exit 1
-  local bin=$dir/tree/rcsr-engine/target/release/rcsr-formal-vectors chk=$dir/lean/bin/base m files=()
+  local bin=$dir/tree/$CRATE/target/release/rcsr-formal-vectors chk=$dir/lean/bin/base m files=()
   if ! RCSR_MUT=$k RCSR_MODELS=$models taskset -c "$CPUS" nice -n 19 "$bin" --bulk "$tmp" --count "$count" --seed "$seed" > /dev/null 2>&1; then echo "$id $seed FAILED"; rm -rf "$tmp"; exit 0; fi
   for m in ${models//,/ }; do files+=("$tmp/$m.vec"); done
   taskset -c "$CPUS" nice -n 19 "$chk" "${files[@]}" 2> /dev/null | awk -v id="$id" -v seed="$seed" '{ n += $(NF - 1) } END { print id, seed, n + 0 }'
@@ -389,6 +395,11 @@ cmd_summary() {
   rm -f "$prim"
 }
 
+case ${1:-} in
+  apply) [ -d "${2:-}" ] && { CRATE=$(crate_name "$2"); export CRATE; } ;;
+  prepare|list|-h|--help|"") ;;
+  *) [ -d "${2:-}/tree" ] && { CRATE=$(crate_name "$2/tree"); export CRATE; } ;;
+esac
 case ${1:-} in
   validate) shift; cmd_validate "$@" ;;
   summary) shift; cmd_summary "$@" ;;
