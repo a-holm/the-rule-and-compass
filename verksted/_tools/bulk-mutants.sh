@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes: <dir> only (the scratch directory of the command).
 # Usage: bulk-mutants.sh <command> ...
+# Writes: <dir> only (the scratch directory of the command).
 #   list                              print the mutants and the count per model
 #   apply <tree>                      turn the Rust mutants of the list into schemas inside <tree>
 #   prepare <dir>                     copy HEAD engine crate to <dir>/tree and turn every Rust mutant of
