@@ -10,8 +10,7 @@
 #   claims: one row per line `<label>|<log path>|<ERE>` of the claims file: found | no match | no log | empty | stale | found (unknown head)
 #     empty: the log matches but test-summary.sh gives `verdict: empty` (no test ran, rule 70). stale: the first line `RC_HEAD sha=<commit>` of the log names a commit whose
 #     <crate dir> or scripts differ from the PR head (rule 71). unknown head: no RC_HEAD line, or a commit this repository lacks; not stale, the verifier decides.
-#   guard: the merge-guard.sh --pre and --post commands, to run directly before and after the merge (verify-merged.sh without --tip writes the stamp they read)
-#   merge: the command to run, with subject and body-file placeholders and --delete-branch; never executed
+#   merge: the command to run, with subject and body-file placeholders and --delete-branch; never executed; the `guard:` line before it names merge-guard.sh --pre and --post
 # Retries while an OPEN PR has mergeable UNKNOWN, every 5 s for up to 60 s.
 # Writes: nothing (git fetch only).
 # Exit: 0 when state OPEN, base matches (default $BASE), MERGEABLE, every claim found (or found with an unknown head), nothing out of scope and the worktree (if any) clean at the PR head; 1 otherwise; 2 usage.
