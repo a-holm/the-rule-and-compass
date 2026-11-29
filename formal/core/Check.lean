@@ -81,6 +81,9 @@ def model (name : String) : Option Model :=
   | "cmp_error" => some (words "w,w->w" fun a => #[ordCode (ErrorOrder.cmpError a[0]! a[1]!)])
   | "f64_add" => some (words "w,w->w" fun a => #[F64.add a[0]! a[1]!])
   | "f64_sub" => some (words "w,w->w" fun a => #[F64.sub a[0]! a[1]!])
+  | "band_next" => some (words "w,w,w,w,w,w->w,w" fun a =>
+      let s := TradingGpu.next TradingGpu.bitsArith ⟨a[0]!, a[1]!, a[2]!.toNat⟩ ⟨a[3]! != 0, a[4]!.toNat⟩ a[5]!
+      #[if s.long then 1 else 0, BitVec.ofNat 64 s.held])
   | "ulps_step" => some (words "w,w->w" fun a => #[FlatBound.Rows.ulpsStep a[0]! a[1]!])
   | "intervals_reaches" => some ⟨"w,w,w,w,w->w", fun
       | [.w s, .w e, .w t, .w p, .w m] =>
