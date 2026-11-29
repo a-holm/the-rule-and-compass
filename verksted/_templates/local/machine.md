@@ -22,6 +22,7 @@ One line per key, `- KEY: value`. A script that reads a key exits 2 and names it
 - SANITIZER: <set me>
 - CUDA_ARCH: <set me>
 - ELAN_BIN: <set me>
+- LEAN_PACKAGES: <set me>
 
 ## Hardware
 

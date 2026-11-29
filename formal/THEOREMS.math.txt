@@ -1,0 +1,2 @@
+Rcsr.Math.sum_of_squares_nonneg kernel
+Rcsr.Math.top_is_not_finite kernel

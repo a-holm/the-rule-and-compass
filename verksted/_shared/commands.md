@@ -89,7 +89,8 @@ rm "$STREAMING"
 
 ```sh
 verksted/_tools/gate.sh "$WT/integration-gpu-hardening" <tag>   # logs: $G/<tag>-{cpu,cuda,bench}.log
-verksted/_tools/formal.sh "$WT/integration-gpu-hardening" <tag>   # the Lean checks of epic #1472; log $G/<tag>-formal.log; exit 3 without ELAN_BIN or the toolchain, no skip mode
+verksted/_tools/formal.sh "$WT/integration-gpu-hardening" <tag>   # the Lean checks of epic #1472; log $G/<tag>-formal.log; exit 3 without ELAN_BIN, the toolchain or (with formal/math) shared Lake packages, no skip mode
+verksted/_tools/formal-packages.sh <worktree>   # links formal/math/.lake/packages to the shared directory of LEAN_PACKAGES; exit 3 prints the two network commands
 ```
 
 Three lock holds: `cargo test --release --no-fail-fast`; `RCSR_CUDA_ARCH=$CUDA_ARCH cargo test --release --features cuda --no-fail-fast`; `cargo build --release && ./target/release/rcsr-bench --tiny` (must print `recovered 27/27`). Start it as one background shell and wait for the notification.
