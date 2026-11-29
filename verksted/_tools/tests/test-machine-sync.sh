@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: test-machine-sync.sh
-# Hermetic test of machine-sync.sh (same, whitespace only, diff, refused install, install) and of the
+# Hermetic test of machine-sync.sh (same, whitespace only, diff, refused install, install, install while a script runs) and of the
 # canonical build-slot.sh (two jobs, one slot, no interleaving).
 # Writes: a temp dir that it removes.
 set -uo pipefail
@@ -52,6 +52,27 @@ sync --install > /dev/null 2>&1
 check install-rc "$?" 0
 sync --check > /dev/null
 check recheck-rc "$?" 0
+
+# a script that runs during an install keeps its old text: the install replaces the file, not its bytes
+V=$T/vt
+mkdir -p "$V/_tools/machine" "$T/wo"
+cp "$TOOLS/machine-sync.sh" "$TOOLS/lib.sh" "$V/_tools/"
+for f in $FILES; do cp "$TOOLS/machine/$f" "$V/_tools/machine/$f"; done
+mkfifo "$T/wo/gate"
+printf '#!/usr/bin/env bash\necho ready > %s/ready\nwhile [ ! -f %s/open ]; do\n  read -r _ < %s/gate\n  touch %s/open\ndone\necho old-next-line\nexit 0\n' "$T/wo" "$T/wo" "$T/wo" "$T/wo" > "$T/oc/build-slot.sh"
+printf '#!/usr/bin/env bash\n# canonical text with another length and no gate\necho new-text-must-not-run >&2\nexit 9\nexit 9\nexit 9\n' > "$V/_tools/machine/build-slot.sh"
+bash "$T/oc/build-slot.sh" > "$T/wo/out" 2> "$T/wo/err" &
+WAITER=$!
+RCSR_POLL=0.05 RCSR_WAIT_LOCKS="$T/wo/locks" bash "$TOOLS/wait-for.sh" --file "$T/wo/ready" --timeout 30 > /dev/null; check waiter-ready "$?" 0
+inode_before=$(stat -c %i "$T/oc/build-slot.sh")
+RCSR_MACHINE_DIR=$T/ocl bash "$V/_tools/machine-sync.sh" --install > /dev/null 2>&1
+check install-during-rc "$?" 0
+inode_after=$(stat -c %i "$T/oc/build-slot.sh")
+check install-new-inode "$([ "$inode_before" != "$inode_after" ] && echo changed || echo same)" changed
+echo go > "$T/wo/gate"
+wait "$WAITER"; check install-waiter-keeps-old-rc "$?" 0
+check install-waiter-keeps-old "$(cat "$T/wo/out")" old-next-line
+check install-no-temp-left "$(find "$T/oc" -name '.*.install.*' | wc -l)" 0
 
 # build-slot.sh: a held slot is refused once, then the job runs once.
 mkdir -p "$T/fake" "$T/slots"
