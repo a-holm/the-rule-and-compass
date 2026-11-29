@@ -807,9 +807,9 @@ sha256 = "643c858ddf2f33cdb7ee5734621cfbf218c95e62deb077b7a3384b629f2b0fc9"
 [[model.span]]
 role = "modelled"
 file = "rcsr-engine/src/flat_bound/rows.rs"
-anchor = "fn square_iv(lo: f64, hi: f64) -> (f64, f64) {"
+anchor = "pub(crate) fn square_iv(lo: f64, hi: f64) -> (f64, f64) {"
 close = "}"
-sha256 = "3b478c4a3dbe6525cfa3df08e3f9635e7d3db398cbc6da7bcba588b2939b0278"
+sha256 = "d5b29489a4aa64121e40184e05a47fda2972bede263d343d9a7759c043a221d5"
 
 [[model.span]]
 role = "modelled"
