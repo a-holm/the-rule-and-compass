@@ -1,0 +1,24 @@
+name = "rcsr_spike_floatlib"
+version = "0.1.0"
+defaultTargets = ["Spike"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.36.0"
+
+[[require]]
+name = "FloatLib"
+git = "https://github.com/lean-dojo/FloatLib"
+rev = "7835e85cafd3cc9af7ebfe194fa36c51f5e7a97c"
+
+[[require]]
+name = "rcsr_core"
+path = "../core"
+
+[[lean_lib]]
+name = "Spike"
