@@ -302,9 +302,9 @@ Limits of the result:
 - The theorems are about Lean's logical model of `Float` (`Float.Model`). The compiled addition is not tied to the model by a proof.
 - `natAdd` reads its operands with `Float.ofBits`, which maps every NaN pattern to one NaN.
 - No theorem of `formal/core` proven with `bv_decide` is used: C2 excludes it. The spike uses the definitions of `RcsrCore/Prim.lean` only and proves its own bridge from `Prim.key` to FloatLib's `adjacencyRank`.
-- The spike package is not part of `formal.sh`. Its `.lake/packages` is a private directory; the shared packages directory is keyed to the manifest of `formal/math` only.
+- `formal.sh` checks the spike package in its source-rules step only (refused-word greps over all of `formal/` outside `.lake`). Its Lean build, trust audit, theorem inventory and kernel replay cover `formal/core` and `formal/math`, not the spike. The `.lake/packages` of the spike is a private directory; the shared packages directory is keyed to the manifest of `formal/math` only.
 
-Mutations: without the hypothesis on the second sum the proof of `natAdd_mono` fails (3 errors); whether that stronger statement holds is not decided. With the disjunct `key x = TOPi ∧ key y = -TOPi` removed from `natAdd_nan_iff`, `lake build --wfail` exits 1.
+Mutations: with the hypothesis on the first sum removed from `natAdd_mono`, `lean` exits 1 (3 errors, `Unknown identifier n1`); the statement is false (the kernel refutes it). With the disjunct `key x = TOPi ∧ key y = -TOPi` removed from `natAdd_nan_iff`, `lake build --wfail` exits 1. Removing the hypothesis on the second sum does not give a red test: that statement also holds for `natAdd`, because every NaN of Lean's `Float` is the canonical NaN.
 
 Build: `cd formal/spike-floatlib && lake build --wfail`, after `lake update FloatLib` (network) in a private `.lake/packages`.
 
