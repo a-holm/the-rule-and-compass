@@ -296,7 +296,7 @@ FloatLib: `github.com/lean-dojo/FloatLib`, revision `7835e85cafd3cc9af7ebfe194fa
 | C2 | `#print axioms` of both theorems | `propext`, `Classical.choice`, `Quot.sound` | a subset of these three | yes |
 | C3 | cold build, `lake build --wfail` on 4 cores, FloatLib and spike objects removed, Mathlib objects kept | 7 min 57 s wall, exit 0, 0 Mathlib modules built | 30 min | yes |
 | C4 | FloatLib modules in the import closure of `Spike` | 292 | 400 | yes |
-| C5 | lines of `Spike.lean` outside comments and blank lines, definitions and helper lemmas included | 384 of 463 | 400 | yes |
+| C5 | lines of `Spike.lean` outside comments and blank lines, definitions and helper lemmas included | 384 of 490 | 400 | yes |
 | C6 | Mathlib revisions in `lake-manifest.json` | one, `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`; all 9 package revisions equal those of `formal/math` | one, `fc4f59e5` | yes |
 
 Limits of the result:
