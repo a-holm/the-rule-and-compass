@@ -101,7 +101,9 @@ check fd8-held-elsewhere-nested "$(grep -c 'nested in' "$T/err")" 0
 vclock_reset
 mkfifo "$T/up" "$T/go"
 ( RCSR_BUILD_SLOTS=1 slot bash -c "bash '$S' bash -c 'echo up > \"$T/up\"; read -r _ < \"$T/go\"' & exit 0" > /dev/null 2> "$T/err" ) &
+parent=$!
 read -r _ < "$T/up"
+wait "$parent"
 flock -n "$T/slots/slot1.lock" true; check nested-keeps-lock-held $? 1
 echo go > "$T/go"
 flock "$T/slots/slot1.lock" true; check nested-keeps-lock-freed $? 0
