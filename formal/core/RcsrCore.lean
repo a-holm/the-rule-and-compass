@@ -19,6 +19,7 @@ import RcsrCore.FlatBound.Interval.Div
 import RcsrCore.FlatBound.Interval.Libm
 import RcsrCore.FlatBound.Interval.Tree
 import RcsrCore.FlatBound.Interval.Congr
+import RcsrCore.FlatBound.Interval.Pure
 import RcsrCore.Pareto.Order
 import RcsrCore.Pareto.Insert
 import RcsrCore.Intervals
