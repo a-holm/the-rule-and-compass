@@ -29,6 +29,7 @@ formal/
     RcsrCore/FlatBound/Interval/AddSub.lean  soundness of add and sub, the shared tail finishNan
     RcsrCore/FlatBound/Interval/Select.lean  soundness of min, max, greater and select
     RcsrCore/FlatBound/Interval/Unary.lean  soundness of neg, abs and square, the shared head unaryNan
+    RcsrCore/FlatBound/Interval/Libm.lean  libm hypotheses, soundness of exp, tanh, logistic and gauss
     Audit.lean        trust audit program
     Check.lean        rcsr_model_check, replays vector files against the models
 ```
@@ -211,6 +212,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 | order key of a double (`Prim.key`) | `RcsrCore/FloatOrder.lean` | `mag_strictMono`, `mag_lt_iff`, `mag_zero`, `magBits_lt`, `key_eq`, `key_lt_iff_sval_lt`, `key_eq_iff` | the key is strictly monotone in the exact value of a double in both directions (`sval` is the value times 2^1074; for infinities and NaN patterns it is an order-preserving stand-in, so a caller that needs a value adds `isFinite`); two bit patterns share a key exactly when they are equal or both are zeros; IEEE 754 arithmetic (rounding of `+`, `*`, `/`, `sqrt`, libm) is not covered |
 | row interval rules of `rcsr-engine/src/flat_bound/rows.rs` (`point`, `dn`, `up`, `join_nan`, `clean`, `div` and the other row rules), the device copy in `rcsr-engine/src/cuda/check_rows.h` | `RcsrCore/FlatBound/Interval/Order.lean`, `RcsrCore/FlatBound/Interval/Laws.lean`, `RcsrCore/FlatBound/Interval/Rules.lean`, `RcsrCore/FlatBound/Interval/Basic.lean` | `key_range`, `key_nan`, `key_fneg`, `isNaN_fneg`, `key_fabs`, `isNaN_fabs`, `step_nan`, `step_key`, `step_inf`, `key_GUARD`, `key_EXP_LIMIT`, `feq_iff`, `flt_iff`, `fle_iff`, `point_sound`, `contains_nanRow`, `contains_full`, `wf_nanRow`, `wf_full`, `joinNan_eq_nmax` | definitions and basic lemmas only; the soundness of each rule is not proven here; every arithmetic law is a field of `ArithLaws`; the model is tied to `rows.rs` by review only, the span manifest entry and the vectors are not in place yet |
 | soundness of the row rules `add`, `sub`, `min`, `max`, `greater`, `select` (`if`), `neg`, `abs`, `square` (`finish_nan`, `add`, `sub`, `square_iv`, `unary_nan`, `min_max`, `greater`, `select` and the `neg`, `abs`, `square` arms of `row_iv` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/AddSub.lean`, `RcsrCore/FlatBound/Interval/Select.lean`, `RcsrCore/FlatBound/Interval/Unary.lean` | `add_sound`, `sub_sound`, `minMax_sound`, `greater_sound`, `select_sound`, `neg_sound`, `abs_sound`, `square_sound`, `finishNan_sound`, `unaryNan_sound`, `squareIv_sound` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `sub_nan_iff`, `sub_mono`, `min_key`, `max_key`, `mul_nan_iff`, `mul_mono_left`, `mul_anti_left`, `mul_comm`, `mul_self_nonneg`; `min`, `max` and `greater` model the evaluator arms that return NaN for a NaN operand; `square` is `O.mul x x`; the evaluator arms are restated by hand, the model is tied to `rows.rs` by review only, the vectors are not in place yet |
+| soundness of the libm row rules `exp`, `tanh`, `logistic`, `gauss` (`exp_guarded`, `exp_raw`, `tanh`, `logistic`, `gauss` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms `Exp`, `Tanh`, `Logistic`, `Gauss` of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Libm.lean` | `exp_sound`, `tanh_sound`, `logistic_sound`, `gauss_sound`, `expRaw_sound`, `dn_le_value`, `value_le_up`, `one_add_ge_one`, `toInt_neg_of_nonneg` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed, under the libm hypotheses `LibmPair ivf cpuf u.toInt` with `0 <= u.toInt` and `ExpRange` or `TanhRange` (see Libm hypotheses of the row check); the widening `u` is a parameter, `CHECK_ULPS = 64` is one instance; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `add_zero`, `div_nan_iff`, `div_den_pos`, `min_key`, `max_key`, `mul_self_nonneg`, `neg_mul`, and those of `squareIv_sound`; `evalExp` (`+inf` above 700), `evalLogistic` (`1 / (1 + cpuExp (-x))`) and `evalGauss` (`cpuExp ((-x) * x)`) restate the evaluator arms by hand; no theorem says that a libm satisfies the hypotheses; the model is tied to `rows.rs` by review only, the vectors are not in place yet |
 
 ### Interval soundness: model and hypotheses
 
@@ -219,7 +221,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 Three kinds of hypothesis stand behind every later soundness theorem:
 
 - 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. Evidence: the Rust test `ieee_order_laws` (see Float laws: evidence).
-- Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by hypotheses in #1517.
+- Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by the structures `LibmPair`, `ExpRange` and `TanhRange` of `Libm.lean` (see Libm hypotheses of the row check).
 - Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 8 constants and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by review only until #1516 adds the span manifest entry and the vectors. Evidence for the constants: `model_constants` in `ieee_order_laws`.
 
 The widening of `dn` and `up` is a parameter `u`; the tree theorem sets it to `CHECK_ULPS = 64`. No statement can see the sign of a zero, because both zeros have the key 0.
@@ -227,6 +229,24 @@ The widening of `dn` and `up` is a parameter `u`; the tree theorem sets it to `C
 ### Float laws: evidence
 
 The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the Lean constants against the Rust literals. `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
+
+### Libm hypotheses of the row check
+
+The soundness of `exp`, `tanh`, `logistic` and `gauss` in `Libm.lean` rests on 9 hypothesis fields about closed or unverified library code. None of them is proven: glibc and the CUDA libm publish tested error figures, not proven bounds. Each field is an assumption with a measurement as its evidence. `LibmPair ivf cpuf U` relates the function at the interval endpoints (`ivf`: the device libm on the device, the host libm in the mirror, where the pair is `LibmPair f f U`) and the function of the CPU evaluator (`cpuf`, glibc), with a defect of `U` steps of the order key. The theorems take `U = u.toInt` for the widening `u` of `dn` and `up`.
+
+| Field | Statement | Evidence |
+|---|---|---|
+| `LibmPair.nan_cpu` | the CPU function is NaN exactly on NaN | host unit test of the range points in #1501, #1478 |
+| `LibmPair.num_iv` | the endpoint function gives a number on a number | #1488 |
+| `LibmPair.lo` | for `key l <= key x`: `key (ivf l) <= key (cpuf x) + U` | #1477 (host), #1488 (device), with the condition `E_c + E_d + max(E_c, E_d) <= U` of epic #1472, corrected statement 13 |
+| `LibmPair.hi` | for `key x <= key h`: `key (cpuf x) <= key (ivf h) + U` | the same as `lo` |
+| `LibmPair.ovf` | where the endpoint function gives `+inf` at `l`, the CPU function gives `+inf` at every `x` with `key l <= key x` | #1501 (overflow point) |
+| `LibmPair.no_neg_inf` | the endpoint function never gives `-inf` | #1488 |
+| `ExpRange.nonneg` | `0 <= key (cpuExp x)` for a non-NaN `x` | #1501 (the clamp ranges); `libm_stays_inside_the_clamps` does not check it |
+| `ExpRange.le_one` | `key (cpuExp x) <= key 1.0` for a non-NaN `x <= 0` | host test `libm_stays_inside_the_clamps` in `rcsr-engine/src/flat_bound.rs` (a grid on `[-200, 0]`), extended by #1501 |
+| `TanhRange.bound` | `key (-1.0) <= key (cpuTanh x) <= key 1.0` for a non-NaN `x` | the same as `le_one` (a grid on `[-200, 200]`) |
+
+`lo` and `hi` are cross-monotonicity defects: weaker than "both functions are monotone and within `E` ulps of the true value". That an ulp error bound implies them is not proven here (#1500). `ovf` is used by `dn_le_value`, so formally by all four rules, because `ulps_step` leaves `+inf` in place; an infinite endpoint value is reachable only in `logistic`, since the argument of `exp` is at most 700 in `exp`, at most 0 in `gauss`, and `tanh` is bounded.
 
 ### Device mirrors
 
