@@ -134,7 +134,7 @@ fn synthetic(planes_enter: &[u32], planes_stay: &[u32], n: usize, t: Thresholds)
             assert!(e <= s, "enter implies stay");
             match (e, s) {
                 (1, _) => f64::MAX,
-                (0, 1) => t.enter,
+                (0, 1) => t.enter(),
                 _ => f64::MIN,
             }
         })
