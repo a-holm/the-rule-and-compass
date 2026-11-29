@@ -42,6 +42,8 @@ formal/
     RcsrMath.lean     root module, imports every module
     RcsrMath/Basic.lean  link check of the two dependencies
     Audit.lean        trust audit program, namespace Rcsr.Math
+  spike-floatlib/     Lake package rcsr_spike_floatlib of the route decision (Float laws: route), depends on Mathlib, FloatLib and core
+    Spike.lean        laws A1 and A2 for the addition of Lean's Float
 ```
 
 ## Trust base
@@ -303,6 +305,33 @@ Hashes. The model `row_rules` in `formal/models.toml` has the 26 Rust functions 
 ### Float laws: evidence
 
 The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the Lean constants against the Rust literals. `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
+
+### Float laws: route
+
+Decision A: adopt FloatLib in a new package `formal/float`. The laws A1 and A2 of `ArithLaws` are proven for the addition of Lean's `Float` in the spike package `formal/spike-floatlib` (`natAdd_nan_iff`, `natAdd_mono` in `Spike.lean`, in the form of the fields `add_nan_iff` and `add_mono`). The other 16 fields and the theorem `ArithLaws nativeOps` are not proven (#1604); the laws stay hypotheses with the evidence above.
+
+FloatLib: `github.com/lean-dojo/FloatLib`, revision `7835e85cafd3cc9af7ebfe194fa36c51f5e7a97c`, MIT licence, 1,833 Lean files and 389,410 lines under `FloatLib/` and `FloatLib.lean`, Lean `v4.36.0`. `lakefile.toml` needs the full 40-digit revision: Lake 5.0.0 does not resolve the short form.
+
+| # | Measurement | Value | Limit | Holds |
+|---|---|---|---|---|
+| C1 | both theorems proven; refused words of the source rules in `Spike.lean` | 2 of 2; 0 matches | both; 0 | yes |
+| C2 | `#print axioms` of both theorems | `propext`, `Classical.choice`, `Quot.sound` | a subset of these three | yes |
+| C3 | cold build, `lake build --wfail` on 4 cores, FloatLib and spike objects removed, Mathlib objects kept | 7 min 57 s wall, exit 0, 0 Mathlib modules built | 30 min | yes |
+| C4 | FloatLib modules in the import closure of `Spike` | 292 | 400 | yes |
+| C5 | lines of `Spike.lean` outside comments and blank lines, definitions and helper lemmas included | 384 of 490 | 400 | yes |
+| C6 | Mathlib revisions in `lake-manifest.json` | one, `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`; all 9 package revisions equal those of `formal/math` | one, `fc4f59e5` | yes |
+
+Limits of the result:
+
+- C4 depends on the import set. `Spike.lean` imports 5 FloatLib modules below the native bridge and holds an adaptation, 2 lemmas, of FloatLib's `add_eq_ofModel_add_of_isFinite`. Importing that theorem from `FloatLib.Floats.Formats.IEEE754.Native.AddSub` instead gives a closure of 415 modules (cold build 12 min 32 s), above the limit.
+- The theorems are about Lean's logical model of `Float` (`Float.Model`). The compiled addition is not tied to the model by a proof.
+- `natAdd` reads its operands with `Float.ofBits`, which maps every NaN pattern to one NaN.
+- No theorem of `formal/core` proven with `bv_decide` is used: C2 excludes it. The spike uses the definitions of `RcsrCore/Prim.lean` only and proves its own bridge from `Prim.key` to FloatLib's `adjacencyRank`.
+- `formal.sh` checks the spike package in its source-rules step only (refused-word greps over all of `formal/` outside `.lake`). Its Lean build, trust audit, theorem inventory and kernel replay cover `formal/core` and `formal/math`, not the spike. The `.lake/packages` of the spike is a private directory; the shared packages directory is keyed to the manifest of `formal/math` only.
+
+Mutations: with the hypothesis on the first sum removed from `natAdd_mono`, `lean` exits 1 (3 errors, `Unknown identifier n1`); the statement is false (the kernel refutes it). With the disjunct `key x = TOPi ∧ key y = -TOPi` removed from `natAdd_nan_iff`, `lake build --wfail` exits 1. Removing the hypothesis on the second sum does not give a red test: that statement also holds for `natAdd`, because every NaN of Lean's `Float` is the canonical NaN.
+
+Build: `cd formal/spike-floatlib && lake build --wfail`, after `lake update FloatLib` (network) in a private `.lake/packages`.
 
 ### Libm hypotheses of the row check
 
