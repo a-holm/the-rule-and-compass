@@ -373,4 +373,4 @@ The compiled device code is not proven. The ties are the `mirror` hash, the `_eq
 
 ## Assumptions
 
-`sval` in `RcsrCore/FloatOrder.lean` is the value of a finite binary64 pattern as `(-1)^s * m * 2^e`. That is the definition of the format, read from the standard, not a theorem. It is the only step based on reading between the order keys of the models and the values of doubles. With it, `key_lt_iff_sval_lt` gives the value order, and `step_iter_next_up` and `step_iter_next_down` turn a step of `n` into `n` neighbours (`next_up`, `next_down`) for `n <= 64`.
+`sval` in `RcsrCore/FloatOrder.lean` is the value of a finite binary64 pattern times 2^1074, the integer `(-1)^s * m * 2^(e + 1074)`, so that every finite double has an integer `sval`. That is the definition of the format, read from the standard, not a theorem. It is the only step based on reading between the order keys of the models and the values of doubles. With it, `key_lt_iff_sval_lt` gives the value order, and `step_iter_next_up` and `step_iter_next_down` turn a step of `n` into `n` neighbours (`next_up`, `next_down`) for `n <= 64`.
