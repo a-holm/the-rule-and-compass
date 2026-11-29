@@ -281,7 +281,7 @@ Three kinds of hypothesis stand behind every later soundness theorem:
 
 - 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. Evidence: the Rust test `ieee_order_laws` (see Float laws: evidence).
 - Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by the structures `LibmPair`, `ExpRange` and `TanhRange` of `Libm.lean` (see Libm hypotheses of the row check).
-- Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 8 constants and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes. Evidence for the constants: `model_constants` in `ieee_order_laws`.
+- Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 8 constants and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes. Evidence for the constants: `model_constants` in `ieee_order_laws` compares the bits of the literals `1e-12` and `700.0` (GUARD and EXP_LIMIT) and the order keys of 1.0, +inf and -0.0 with numbers typed into the test. The other constants have no test of their own, and no test reads the constants of `Order.lean` or compares them with the Rust literals; the `row_rule` replay of #1516 uses the Lean constants in the rule definitions.
 
 The widening of `dn` and `up` is a parameter `u`; the tree theorem sets it to `CHECK_ULPS = 64`. No statement can see the sign of a zero, because both zeros have the key 0.
 
@@ -308,7 +308,7 @@ Hashes. The model `row_rules` in `formal/models.toml` has the 26 Rust functions 
 
 ### Float laws: evidence
 
-The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the Lean constants against the Rust literals. `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
+The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the bits of two Rust literals and three order keys against typed numbers (see Interval soundness: model and hypotheses). `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
 
 ### Float laws: route
 
