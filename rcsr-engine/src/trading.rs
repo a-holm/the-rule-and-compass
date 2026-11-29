@@ -2075,6 +2075,8 @@ pub struct FitnessBook {
     min_hold: usize,
     /// #1023: the sub-books of the lexicase cases, built on first use.
     cases: std::sync::OnceLock<BookCases>,
+    /// #1080: the per-word flag masks of the plane pricer, built on first use.
+    planes: std::sync::OnceLock<PlaneIndex>,
     /// #1180: rows with the regime mask off; 0 for an unmasked book.
     off_rows: usize,
     /// #1179: what `excess` is measured against.
@@ -2112,6 +2114,18 @@ pub struct BookCases {
     /// The runs with a positive bound: the lexicase cases, in run order.
     pub kept: Vec<usize>,
 }
+
+/// #1080: per word of 32 canonical rows (row `32 w + i` is bit `i`): the run
+/// starts, the run ends and the time block of the word, `u8::MAX` when the
+/// rows of the word lie in two blocks.
+#[derive(Clone, Debug, PartialEq)]
+struct PlaneIndex {
+    first: Vec<u32>,
+    last: Vec<u32>,
+    block: Vec<u8>,
+}
+
+const _: () = assert!(FITNESS_SEGMENT_ROWS % 32 == 0 && FITNESS_LANES == 32);
 
 fn fnv_u64(h: &mut u64, v: u64) {
     for b in v.to_le_bytes() {
@@ -2406,6 +2420,7 @@ impl FitnessBook {
             band_units: spec.band.units,
             min_hold: spec.min_holding,
             cases: std::sync::OnceLock::new(),
+            planes: std::sync::OnceLock::new(),
             off_rows,
             excess_mode: spec.pnl_excess,
             cash_return,
@@ -2919,6 +2934,153 @@ impl FitnessBook {
                     }
                 }
                 prev = long;
+            }
+            for b in 0..nb {
+                let l = &mut lanes[b];
+                let mut half = FITNESS_LANES / 2;
+                while half >= 1 {
+                    for i in 0..half {
+                        l[i] += l[i + half];
+                    }
+                    half /= 2;
+                }
+                warps[b][seg % FITNESS_WARPS] += l[0];
+            }
+            seg += 1;
+            seg_start = seg_end;
+        }
+        for b in 0..nb {
+            let w = &mut warps[b];
+            let mut half = FITNESS_WARPS / 2;
+            while half >= 1 {
+                for i in 0..half {
+                    w[i] += w[i + half];
+                }
+                half /= 2;
+            }
+            out[b].gross = w[0];
+        }
+        out
+    }
+
+    /// #1080: whether the value of a finite prediction vector is a function of
+    /// its two bit planes, `p > threshold + band` and `p > threshold - band`:
+    /// no regime mask, no position layer and a band in score units.
+    pub fn prices_planes(&self) -> bool {
+        self.off_rows == 0 && self.layer.is_none() && self.band_units == BandUnits::Score
+    }
+
+    /// #1080: [`FitnessBook::regret_shape_signed`] of a prediction vector that
+    /// is finite on every row and known only by its planes: bit `row % 32` of
+    /// word `row / 32` is `p > threshold + band` in `enter` and
+    /// `p > threshold - band` in `stay`, each threshold computed as one f64
+    /// operation as the band automaton does. `None` when
+    /// [`FitnessBook::prices_planes`] is false.
+    pub fn regret_shape_signed_planes(&self, enter: &[u32], stay: &[u32]) -> Option<(f64, BookShape, Option<BookSig>)> {
+        if !self.prices_planes() {
+            return None;
+        }
+        let words = self.excess.len().div_ceil(32);
+        assert!(enter.len() >= words && stay.len() >= words, "fitness book: planes of {} and {} words for {} rows", enter.len(), stay.len(), self.excess.len());
+        let single = self.blocks() == 1 && self.stat == BlockStat::MeanSd;
+        let t = self.planes_pass(enter, stay, !single);
+        let regret = if single { self.regret_of(&t[0]) } else { self.fitness_of(&t) };
+        Some((regret, BookShape::of(self.len(), &t), signature_of(regret, &t)))
+    }
+
+    fn plane_index(&self) -> &PlaneIndex {
+        self.planes.get_or_init(|| {
+            let n = self.excess.len();
+            let words = n.div_ceil(32);
+            let mut idx = PlaneIndex { first: vec![0; words], last: vec![0; words], block: vec![0; words] };
+            for w in 0..words {
+                let (lo, hi) = (32 * w, (32 * w + 32).min(n));
+                for k in lo..hi {
+                    let f = self.flags[k];
+                    idx.first[w] |= ((f & TradingRows::FIRST != 0) as u32) << (k - lo);
+                    idx.last[w] |= ((f & TradingRows::LAST != 0) as u32) << (k - lo);
+                }
+                let b = self.block_of(lo);
+                idx.block[w] = if (lo..hi).all(|k| self.block_of(k) == b) { b as u8 } else { u8::MAX };
+            }
+            idx
+        })
+    }
+
+    /// #1080: [`FitnessBook::band_pass`] read from the planes, with the same
+    /// automaton, counts and segment, lane and warp tree. A plain book is the
+    /// automaton with hold 1 and equal planes. Two kinds of word skip the row
+    /// loop: a flat state with no enter bit stays flat, and a long state past
+    /// its hold with every stay bit set, no run start and one block stays long.
+    fn planes_pass(&self, enter: &[u32], stay: &[u32], per_block: bool) -> Vec<FitnessTotals> {
+        let idx = self.plane_index();
+        let nb = if per_block { self.blocks() } else { 1 };
+        let n = self.excess.len();
+        let hold = self.min_hold;
+        let mut warps = vec![[0.0f64; FITNESS_WARPS]; nb];
+        let mut out = vec![FitnessTotals { gross: 0.0, flips: 0, exits: 0, long_rows: 0, nonfinite: false }; nb];
+        let mut lanes = vec![[0.0f64; FITNESS_LANES]; nb];
+        let (mut long, mut held) = (false, 0usize);
+        let mut seg_start = 0usize;
+        let mut seg = 0usize;
+        while seg_start < n {
+            let seg_end = (seg_start + FITNESS_SEGMENT_ROWS).min(n);
+            for l in lanes.iter_mut() {
+                *l = [0.0f64; FITNESS_LANES];
+            }
+            let mut base = seg_start;
+            while base < seg_end {
+                let w = base >> 5;
+                let count = (seg_end - base).min(32);
+                let valid = if count == 32 { u32::MAX } else { (1u32 << count) - 1 };
+                let (e, s, first) = (enter[w] & valid, stay[w] & valid, idx.first[w] & valid);
+                let blk = idx.block[w];
+                if !long && e == 0 {
+                    base += count;
+                    continue;
+                }
+                if long && held >= hold && s == valid && first == 0 && (!per_block || blk != u8::MAX) {
+                    let b = if per_block { blk as usize } else { 0 };
+                    held = held.saturating_add(count);
+                    out[b].long_rows += count as u64;
+                    out[b].exits += (idx.last[w] & valid).count_ones() as u64;
+                    for (l, e) in lanes[b][..count].iter_mut().zip(&self.excess[base..base + count]) {
+                        *l += e;
+                    }
+                } else {
+                    for i in 0..count {
+                        let k = base + i;
+                        let flag = self.flags[k];
+                        let b = if per_block { self.block_of(k) } else { 0 };
+                        if flag & TradingRows::FIRST != 0 {
+                            long = false;
+                            held = 0;
+                        }
+                        let was = long;
+                        if long {
+                            if (s >> i) & 1 == 0 && held >= hold {
+                                long = false;
+                                held = 0;
+                            } else {
+                                held = held.saturating_add(1);
+                            }
+                        } else if (e >> i) & 1 == 1 {
+                            long = true;
+                            held = 1;
+                        }
+                        if long != was {
+                            out[b].flips += 1;
+                        }
+                        if long {
+                            out[b].long_rows += 1;
+                            lanes[b][i] += self.excess[k];
+                            if flag & TradingRows::LAST != 0 {
+                                out[b].exits += 1;
+                            }
+                        }
+                    }
+                }
+                base += count;
             }
             for b in 0..nb {
                 let l = &mut lanes[b];
