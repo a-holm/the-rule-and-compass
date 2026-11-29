@@ -207,7 +207,7 @@ fn div(a: RowIv, b: RowIv) -> RowIv {
     }
 }
 
-fn square_iv(lo: f64, hi: f64) -> (f64, f64) {
+pub(crate) fn square_iv(lo: f64, hi: f64) -> (f64, f64) {
     if lo >= 0.0 {
         (lo * lo, hi * hi)
     } else if hi <= 0.0 {
@@ -362,6 +362,40 @@ pub fn compile_check_program(tree: &Node, ncols: usize) -> Option<Vec<u32>> {
     Some(out)
 }
 
+/// One rule application: the arm of [`row_iv`] for the operator word `op`. Operators with
+/// fewer than three operands ignore the rest.
+pub fn rule(op: u32, a: RowIv, b: RowIv, c: RowIv) -> RowIv {
+    match op {
+        CK_NEG => unary_nan(a, |a| RowIv { lo: -a.hi, hi: -a.lo, nan: NAN_NO }),
+        CK_ABS => unary_nan(a, |a| {
+            if a.lo >= 0.0 {
+                a
+            } else if a.hi <= 0.0 {
+                RowIv { lo: -a.hi, hi: -a.lo, nan: NAN_NO }
+            } else {
+                RowIv { lo: 0.0, hi: (-a.lo).max(a.hi), nan: NAN_NO }
+            }
+        }),
+        CK_SQUARE => unary_nan(a, |a| {
+            let (lo, hi) = square_iv(a.lo, a.hi);
+            RowIv { lo, hi, nan: NAN_NO }
+        }),
+        CK_EXP => unary_nan(a, exp_guarded),
+        CK_TANH => unary_nan(a, tanh),
+        CK_LOGISTIC => unary_nan(a, logistic),
+        CK_GAUSS => unary_nan(a, gauss),
+        CK_ADD => add(a, b),
+        CK_SUB => sub(a, b),
+        CK_MUL => mul(a, b),
+        CK_DIV => div(a, b),
+        CK_MIN => min_max(a, b, true),
+        CK_MAX => min_max(a, b, false),
+        CK_GREATER => greater(a, b),
+        CK_IF => select(a, b, c),
+        _ => unreachable!("check program word {op}"),
+    }
+}
+
 /// The interval and NaN state of one row. `col(k)` is column `k` at that row.
 pub fn row_iv(words: &[u32], col: &impl Fn(usize) -> f64) -> RowIv {
     let mut st = [NAN_ROW; CHECK_STACK + 1];
@@ -383,50 +417,18 @@ pub fn row_iv(words: &[u32], col: &impl Fn(usize) -> f64) -> RowIv {
                 i += 1;
                 sp += 1;
             }
-            CK_NEG => {
-                let a = st[sp - 1];
-                st[sp - 1] = unary_nan(a, |a| RowIv { lo: -a.hi, hi: -a.lo, nan: NAN_NO });
+            CK_NEG | CK_ABS | CK_SQUARE | CK_EXP | CK_TANH | CK_LOGISTIC | CK_GAUSS => {
+                st[sp - 1] = rule(w, st[sp - 1], NAN_ROW, NAN_ROW);
             }
-            CK_ABS => {
-                let a = st[sp - 1];
-                st[sp - 1] = unary_nan(a, |a| {
-                    if a.lo >= 0.0 {
-                        a
-                    } else if a.hi <= 0.0 {
-                        RowIv { lo: -a.hi, hi: -a.lo, nan: NAN_NO }
-                    } else {
-                        RowIv { lo: 0.0, hi: (-a.lo).max(a.hi), nan: NAN_NO }
-                    }
-                });
-            }
-            CK_SQUARE => {
-                let a = st[sp - 1];
-                st[sp - 1] = unary_nan(a, |a| {
-                    let (lo, hi) = square_iv(a.lo, a.hi);
-                    RowIv { lo, hi, nan: NAN_NO }
-                });
-            }
-            CK_EXP => st[sp - 1] = unary_nan(st[sp - 1], exp_guarded),
-            CK_TANH => st[sp - 1] = unary_nan(st[sp - 1], tanh),
-            CK_LOGISTIC => st[sp - 1] = unary_nan(st[sp - 1], logistic),
-            CK_GAUSS => st[sp - 1] = unary_nan(st[sp - 1], gauss),
             CK_ADD | CK_SUB | CK_MUL | CK_DIV | CK_MIN | CK_MAX | CK_GREATER => {
                 let (a, b) = (st[sp - 2], st[sp - 1]);
                 sp -= 1;
-                st[sp - 1] = match w {
-                    CK_ADD => add(a, b),
-                    CK_SUB => sub(a, b),
-                    CK_MUL => mul(a, b),
-                    CK_DIV => div(a, b),
-                    CK_MIN => min_max(a, b, true),
-                    CK_MAX => min_max(a, b, false),
-                    _ => greater(a, b),
-                };
+                st[sp - 1] = rule(w, a, b, NAN_ROW);
             }
             CK_IF => {
                 let (c, t, e) = (st[sp - 3], st[sp - 2], st[sp - 1]);
                 sp -= 2;
-                st[sp - 1] = select(c, t, e);
+                st[sp - 1] = rule(w, c, t, e);
             }
             _ => unreachable!("check program word {w}"),
         }

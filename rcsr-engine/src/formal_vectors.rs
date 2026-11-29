@@ -8,6 +8,11 @@
 use std::cmp::Ordering;
 use std::fmt::Write;
 
+use crate::flat_bound::rows::{
+    rule, square_iv, RowIv, CK_ABS, CK_ADD, CK_DIV, CK_EXP, CK_GAUSS, CK_GREATER, CK_IF, CK_LOGISTIC, CK_MAX, CK_MIN, CK_MUL,
+    CK_NEG, CK_SQUARE, CK_SUB, CK_TANH, NAN_CERTAIN, NAN_MAYBE, NAN_NO,
+};
+
 /// Lines of a committed golden file.
 pub const GOLDEN_COUNT: usize = 4096;
 /// Seed of the committed golden files.
@@ -19,6 +24,7 @@ pub const MODELS: &[&str] = &[
     "f64_add",
     "f64_sub",
     "band_next",
+    "row_rule",
     "intervals_reaches",
     "intervals_interval_reaches",
     "intervals_inside",
@@ -304,6 +310,120 @@ fn band_next_rows(count: usize, seed: u64) -> Vec<Vec<u64>> {
     rows
 }
 
+/// Operator words of the one-operand rules, in file order.
+const ROW_UNARY: [u32; 7] = [CK_NEG, CK_ABS, CK_SQUARE, CK_EXP, CK_TANH, CK_LOGISTIC, CK_GAUSS];
+/// Operator words of all 15 rules.
+const ROW_OPS: [u32; 15] = [
+    CK_NEG, CK_ABS, CK_SQUARE, CK_EXP, CK_TANH, CK_LOGISTIC, CK_GAUSS, CK_ADD, CK_SUB, CK_MUL, CK_DIV, CK_MIN,
+    CK_MAX, CK_GREATER, CK_IF,
+];
+
+/// 28 endpoint values: zeros, subnormal and normal limits, the division guard, 1, 700, the
+/// largest finite value and the infinities, with the neighbours of the guard, 1 and 700.
+pub fn row_endpoints() -> Vec<f64> {
+    let mut v = Vec::new();
+    for m in [0.0f64, 5e-324, f64::MIN_POSITIVE, 1e-12, 1.0, 700.0, f64::MAX, f64::INFINITY] {
+        for s in [1.0f64, -1.0] {
+            let x = m * s;
+            v.push(x);
+            if m == 1e-12 || m == 1.0 || m == 700.0 {
+                v.push(x.next_up());
+                v.push(x.next_down());
+            }
+        }
+    }
+    v
+}
+
+/// The two libm values the rule of `op` reads, at its first and second libm argument; zeros
+/// for a rule without a libm call.
+fn row_libm(op: u32, a: RowIv) -> (f64, f64) {
+    match op {
+        CK_EXP => (a.lo.exp(), a.hi.exp()),
+        CK_TANH => (a.lo.tanh(), a.hi.tanh()),
+        CK_LOGISTIC => ((-a.hi).exp(), (-a.lo).exp()),
+        CK_GAUSS => {
+            let (slo, shi) = square_iv(a.lo, a.hi);
+            ((-shi).exp(), (-slo).exp())
+        }
+        _ => (0.0, 0.0),
+    }
+}
+
+/// An output endpoint: never NaN, and a zero of either sign is written as `+0.0`.
+fn row_endpoint_bits(v: f64) -> u64 {
+    assert!(!v.is_nan(), "a rule returned a NaN endpoint");
+    if v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
+fn row_rule_row(op: u32, a: RowIv, b: RowIv, c: RowIv) -> [u64; 15] {
+    let o = rule(op, a, b, c);
+    let (l1, l2) = row_libm(op, a);
+    [
+        op as u64,
+        a.lo.to_bits(),
+        a.hi.to_bits(),
+        a.nan as u64,
+        b.lo.to_bits(),
+        b.hi.to_bits(),
+        b.nan as u64,
+        c.lo.to_bits(),
+        c.hi.to_bits(),
+        c.nan as u64,
+        l1.to_bits(),
+        l2.to_bits(),
+        row_endpoint_bits(o.lo),
+        row_endpoint_bits(o.hi),
+        o.nan as u64,
+    ]
+}
+
+/// Directed rows: every one-operand rule on every endpoint value as a point, in each NaN state,
+/// and `div` around the guard.
+fn row_rule_directed() -> Vec<[u64; 15]> {
+    let z = RowIv { lo: 0.0, hi: 0.0, nan: NAN_NO };
+    let mut rows = Vec::new();
+    for op in ROW_UNARY {
+        for v in row_endpoints() {
+            for nan in [NAN_NO, NAN_MAYBE, NAN_CERTAIN] {
+                rows.push(row_rule_row(op, RowIv { lo: v, hi: v, nan }, z, z));
+            }
+        }
+    }
+    // `div` around the guard: every divisor interval with both ends within the guard zone
+    // or next to it, for a point numerator and for the full line.
+    let near: Vec<f64> = row_endpoints().into_iter().filter(|v| v.abs() <= 1e-12f64.next_up()).collect();
+    for a in [RowIv { lo: 1.0, hi: 1.0, nan: NAN_NO }, RowIv { lo: f64::NEG_INFINITY, hi: f64::INFINITY, nan: NAN_NO }] {
+        for &lo in &near {
+            for &hi in &near {
+                rows.push(row_rule_row(CK_DIV, a, RowIv { lo, hi, nan: NAN_NO }, z));
+            }
+        }
+    }
+    rows
+}
+
+fn row_rule_rows(count: usize, seed: u64) -> Vec<[u64; 15]> {
+    let g = row_endpoints();
+    let mut rows = row_rule_directed();
+    let mut r = SplitMix64(seed);
+    let pick = |r: &mut SplitMix64| RowIv {
+        lo: g[(r.next() % g.len() as u64) as usize],
+        hi: g[(r.next() % g.len() as u64) as usize],
+        nan: (r.next() % 3) as u8,
+    };
+    while rows.len() < count {
+        let op = ROW_OPS[(r.next() % 15) as usize];
+        let (a, b, c) = (pick(&mut r), pick(&mut r), pick(&mut r));
+        rows.push(row_rule_row(op, a, b, c));
+    }
+    rows
+}
+
 /// Rows a file of `model` always holds, whatever the count asked for.
 pub fn directed_len(model: &str) -> Option<usize> {
     let (b, d) = (base_values().len(), directed_values().len());
@@ -312,6 +432,7 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "f64_add" | "f64_sub" => Some(b * b + 4 * d),
         "ulps_step" => Some(b * directed_steps().len() + 4 * d),
         "band_next" => Some(3 * 3 * 2 * 3 * (b + 6)),
+        "row_rule" => Some(row_rule_directed().len()),
         _ => split::directed_len(model),
     }
 }
@@ -321,6 +442,7 @@ pub fn sig(model: &str) -> Option<&'static str> {
     match model {
         "cmp_error" | "ulps_step" | "f64_add" | "f64_sub" => Some("w,w->w"),
         "band_next" => Some("w,w,w,w,w,w->w,w"),
+        "row_rule" => Some("w,w,w,w,w,w,w,w,w,w,w,w->w,w,w"),
         _ => split::sig(model),
     }
 }
@@ -342,6 +464,7 @@ pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
         "f64_sub" => f64_arith_rows(f64_sub_row, count, seed).iter().map(|r| word_line(r)).collect(),
         "ulps_step" => ulps_step_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "band_next" => band_next_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "row_rule" => row_rule_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         _ => split::lines(model, count, seed)?,
     };
     let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);
