@@ -310,3 +310,23 @@ fn law_fields_have_tests() {
         assert!(fields.contains(t) || *t == "model_constants", "test {t} names no law");
     }
 }
+
+/// `rcsr-formal-vectors --bulk` is a pure function of the seed, and a file of `n` vectors is the
+/// start of the file of `2n` vectors from the same seed (`docs/formal-verification.md`, Choice of
+/// the bulk vector count).
+#[test]
+fn bulk_vectors_are_deterministic_and_prefix_stable() {
+    for model in formal_vectors::MODELS {
+        let n = formal_vectors::directed_len(model).expect("directed set") + 300;
+        let rows = |count: usize, seed: u64| -> Vec<String> {
+            let text = formal_vectors::vectors(model, count, seed).expect("count covers the directed set");
+            let mut lines: Vec<String> = text.lines().skip(1).map(str::to_string).collect();
+            assert_eq!(lines.pop().expect("end line"), format!("end {count}"), "{model}");
+            lines
+        };
+        let a = rows(n, 7);
+        assert_eq!(a, rows(n, 7), "{model}: the same seed gives the same file");
+        assert_ne!(a, rows(n, 8), "{model}: another seed gives another file");
+        assert_eq!(a, rows(2 * n, 7)[..n], "{model}: the file of n vectors is a prefix of the file of 2n");
+    }
+}
