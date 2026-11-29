@@ -14,6 +14,8 @@ import RcsrCore.FlatBound.Interval.Basic
 import RcsrCore.FlatBound.Interval.AddSub
 import RcsrCore.FlatBound.Interval.Select
 import RcsrCore.FlatBound.Interval.Unary
+import RcsrCore.FlatBound.Interval.Mul
+import RcsrCore.FlatBound.Interval.Div
 import RcsrCore.FlatBound.Interval.Libm
 import RcsrCore.Pareto.Order
 import RcsrCore.Pareto.Insert
