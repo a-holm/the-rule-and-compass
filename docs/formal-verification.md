@@ -232,7 +232,7 @@ The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. 
 
 ### Libm hypotheses of the row check
 
-The soundness of `exp`, `tanh`, `logistic` and `gauss` in `Libm.lean` rests on 9 hypothesis fields about closed or unverified library code. None of them is proven: glibc and the CUDA libm publish tested error figures, not proven bounds. Each field is an assumption with a measurement as its evidence. `LibmPair ivf cpuf U` relates the function at the interval endpoints (`ivf`: the device libm on the device, the host libm in the mirror, where the pair is `LibmPair f f U`) and the function of the CPU evaluator (`cpuf`, glibc), with a defect of `U` steps of the order key. The theorems take `U = u.toInt` for the widening `u` of `dn` and `up`.
+The soundness of `exp`, `tanh`, `logistic` and `gauss` in `Libm.lean` rests on 9 hypothesis fields about closed or unverified library code. None of them is proven: glibc and the CUDA libm publish tested error figures, not proven bounds. Each field is an assumption; the evidence column names the issue or test that measures it. `LibmPair ivf cpuf U` relates the function at the interval endpoints (`ivf`: the device libm on the device, the host libm in the mirror, where the pair is `LibmPair f f U`) and the function of the CPU evaluator (`cpuf`, glibc), with a defect of `U` steps of the order key. The theorems take `U = u.toInt` for the widening `u` of `dn` and `up`.
 
 | Field | Statement | Evidence |
 |---|---|---|
@@ -246,7 +246,7 @@ The soundness of `exp`, `tanh`, `logistic` and `gauss` in `Libm.lean` rests on 9
 | `ExpRange.le_one` | `key (cpuExp x) <= key 1.0` for a non-NaN `x <= 0` | host test `libm_stays_inside_the_clamps` in `rcsr-engine/src/flat_bound.rs` (a grid on `[-200, 0]`), extended by #1501 |
 | `TanhRange.bound` | `key (-1.0) <= key (cpuTanh x) <= key 1.0` for a non-NaN `x` | the same as `le_one` (a grid on `[-200, 200]`) |
 
-`lo` and `hi` are cross-monotonicity defects: weaker than "both functions are monotone and within `E` ulps of the true value". That an ulp error bound implies them is not proven here (#1500). `ovf` is used by `dn_le_value`, so formally by all four rules, because `ulps_step` leaves `+inf` in place; an infinite endpoint value is reachable only in `logistic`, since the argument of `exp` is at most 700 in `exp`, at most 0 in `gauss`, and `tanh` is bounded.
+`lo` and `hi` are cross-monotonicity defects: weaker than "both functions are monotone and within `E` ulps of the true value". That ulp error bounds `E_c`, `E_d` with `E_c + E_d + max(E_c, E_d) <= U` imply them is not proven here; that proof needs real numbers and Mathlib (`formal/math`, #1500). `ovf` is used by `dn_le_value`, so formally by all four rules, because `ulps_step` leaves `+inf` in place; an infinite endpoint value is reachable only in `logistic`, since the argument of `exp` is at most 700 in `exp`, at most 0 in `gauss`, and `tanh` is bounded.
 
 ### Device mirrors
 
