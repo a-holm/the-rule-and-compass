@@ -9,13 +9,14 @@
 #                                     print `id seed model first_row` (first_row is `-` when identical)
 #   table <results> <size>...         per mutant the fraction of seeds that catch it at each size
 #   summary <results> <eq> <size>...  per size the non-equivalent mutants caught in every seed, the mean detection and the seeds that
-#                                     catch every one; per model the smallest listed size that catches all of its mutants
+#                                     catch every one; per model (the first model of each mutant) the first listed size at which
+#                                     every non-equivalent mutant is caught in every seed
 #   validate <dir> <count> <jobs> <seed>...   replay the mutated files with the unmutated Lean checker (needs lean-build); prints
 #                                     `id seed mismatches`
 #   lean-build <dir>                  one checker binary per Lean mutant and one for the base (needs a built formal/core)
 #   lean-scan <dir> <rows> <seed>...  `id seed model first_row` of every Lean mutant on the reference files and the golden files;
 #                                     <rows> above 0 cuts each reference file to its first <rows> rows
-#   time <bin> <checker> <work> <reps> <seed> <count>...   wall and CPU time of the bulk write and the replay
+#   time <bin> <checker> <work> <reps> <seed> <count>...   wall seconds and CPU seconds (user plus sys) of the bulk write and the replay
 #   time-table <timing>               medians of the `write` and `replay` lines of `time`
 # A schema build holds every Rust mutant behind `crate::mutant::on(K)`, selected by RCSR_MUT=K. The rows of a seed at
 # one count are the first rows of its file at every larger count (for `settle_slot` only on one side of 50,000; docs, Choice of
@@ -24,10 +25,6 @@
 # count it as caught at row 0 only for a seed with no other line for that id.
 # A Rust mutant counts as caught when its file differs from the reference file.
 # RCSR_ONLY=<regex> limits `scan` and `validate` to the matching mutant ids. `scan` and `validate` need a built <dir>/tree (see `prepare`).
-# Exit: 0 done; 1 a missing argument, a Rust mutant that does not apply (apply, prepare), a failed run of scan or a failed base
-# Lean build; 2 no command or an unknown command, no checkout (prepare, lean-build, lean-scan), no built schema binary in <dir>/tree (scan) or no
-# built formal/core (lean-build). validate prints FAILED for a failed run, time for a failed replay, and lean-build names a Lean mutant that
-# does not apply or does not build; these three go on.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LIST=${RCSR_MUTANT_LIST:-$HERE/bulk-mutants.list}
@@ -47,7 +44,7 @@ import RcsrCore.Cpcv'
 source "$HERE/lib.sh"
 crate_name() { basename "$(crate_dir "$1")"; }
 
-die() { echo "bulk-mutants: $*" >&2; exit "${2:-1}"; }
+die() { echo "bulk-mutants: $1" >&2; exit "${2:-1}"; }
 
 rows() { grep -v '^#' "$LIST" | grep -v '^$'; }
 
@@ -207,7 +204,7 @@ cmd_table() {
 
 field() { awk -F' @@ ' -v n="$2" '{ print $n }' <<< "$1"; }
 
-# replace_text <file> <k/n> <old> <new>: replace the k-th of n occurrences of old by new in file as literal text; exit 1 when the count is not n.
+# replace_text <file> <k/n> <old> <new>: replace the k-th of n occurrences of old by new in file as literal text; fails when the count is not n.
 replace_text() {
   RCSR_FILE=$1 RCSR_OCC=$2 RCSR_OLD=$3 RCSR_NEW=$4 perl -e '
     local $/; open my $f, "<", $ENV{RCSR_FILE} or die "$ENV{RCSR_FILE}: $!"; my $t = <$f>; close $f;
@@ -356,7 +353,7 @@ cmd_validate() {
 }
 
 # Per size: the non-equivalent mutants caught in every seed, the mean detection and the number of seeds in which every
-# non-equivalent mutant is caught. Per model (the first model of each mutant): the smallest listed size at which every
+# non-equivalent mutant is caught. Per model (the first model of each mutant): the first listed size at which every
 # non-equivalent mutant is caught in every seed. `<results>` holds the `id seed model first_row` lines of `scan` and
 # `lean-scan` (lines of seed `golden` and of the golden seed are left out); `<eq>` holds `id reason` lines of the
 # equivalent mutants. A generator failure (`id seed - FAILED`) counts as caught at row 0 only when the results hold no

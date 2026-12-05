@@ -184,7 +184,7 @@ The gate writes 400,000 bulk vectors per model (6,250 lines for `settle_slot`, a
 
 The measurement seeds faults into the code and counts what each size catches. It covers 18 of the 22 vector models: no mutant names `thresholds_new`, `classify`, `class_of_value` or `settle_slot`, and they are not measured. `verksted/_tools/bulk-mutants.list` holds 181 single-point behaviour mutants: 153 of the Rust functions that the 18 measured models call and 28 of the Lean models and the replay (`Rules.lean`, `Check.lean`, `F64.lean`); 16 of the 181 are equivalent (no input changes the output, reason per mutant in `verksted/_tools/bulk-mutants.eq`), which leaves 165. Rust mutants run as schemas: one build holds all of them behind `RCSR_MUT`. The rows of a seed at count `n` are the first rows of the file at every larger count (for `settle_slot` only when both counts are below 50,000 or both at or above it: from 50,000 on, the large slots follow the directed lines), so one run at the largest count gives the first differing row of every mutant that changes the output and answers every smaller count. One mutant, `rr-27`, makes the generator fail (`row_rule` returns a NaN endpoint and the generator asserts): its run prints `FAILED` in 10 of 10 seeds and has no first differing row. The table uses the first failing row of each seed, found by a bisection of the count by hand: row 1,039 to row 22,306, counted from 0, so `rr-27` is missed at 4,096 rows in 4 seeds and at 10,000 rows in 1 seed. The rerun has no bisected rows, and `summary` counts a failure with no other line for that mutant and seed as caught at row 0: with the 10 seeds of the table the rerun below prints 141 and 146 at 4,096 and 10,000 where the table has 140 and 145, and 159 at 100,000 and 165 at 400,000 like the table.
 
-| Vectors per model | Bulk files of the 18 measured models | Cost against 100,000 | Mutants caught in all 10 seeds (of 165) | Mean detection | Seeds that catch every mutant |
+| Vectors per model | Bulk files of the 18 measured models | Cost against 100,000 | Mutants caught in all 10 seeds (of 165) | Mean detection | Seeds that catch all 165 |
 |---|---|---|---|---|---|
 | 4,096 (golden size) | | | 140 | 89.6% | 0 of 10 |
 | 10,000 | 23 MB | 0.09 | 145 | 93.0% | 0 of 10 |
@@ -195,7 +195,7 @@ The measurement seeds faults into the code and counts what each size catches. It
 | 400,000 | 929 MB | 4.4 | 165 | 100% | 10 of 10 |
 | 1,000,000 | 2.3 GB | 13 | 165 | 100% | 10 of 10 |
 
-Cost is the median of 3 runs of the bulk write plus the replay of the 18 measured models, pinned to four cores. Against 100,000, the cost per vector is 0.91 at 10,000, 0.94 at 25,000, 1.00 from 50,000 to 200,000, 1.09 at 400,000 and 1.28 at 1,000,000. The 10 seeds are the first 15 hex digits of 10 commits of the integration branch, the way `formal.sh` derives its seed.
+Cost is the median of 3 runs of the wall time of the bulk write plus the replay of the 18 measured models; `bulk-mutants.sh time` also records CPU seconds (user plus sys). Against 100,000, the cost per vector is 0.91 at 10,000, 0.94 at 25,000, 1.00 from 50,000 to 200,000, 1.09 at 400,000 and 1.28 at 1,000,000. The 10 seeds are the first 15 hex digits of 10 commits of the integration branch, the way `formal.sh` derives its seed.
 
 What the bulk step catches that the golden files do not. The 4,096-row golden size catches 127 of the 139 non-equivalent Rust mutants and 24 of the 26 non-equivalent Lean mutants. The remaining 14 are all in `row_rule`: 12 Rust mutants and 2 Lean mutants. The first differing row of the four slowest mutants (`rr-08`, `rr-64`, `rr-65` and `rr-66`, each drops one side of the NaN condition of `add` or `sub`) has a mean of about 100,000 rows over 50 seeds. In those 200 runs a size of 100,000 misses the fault in 81 (40.5 percent) and 400,000 in 3 (1.5 percent). The 50 seeds are the 10 seeds of the table and 40 more commits of the integration branch. The 10 mutants of the 50-seed sample are `rr-04`, `rr-08`, `rr-09`, `rr-13`, `rr-14`, `rr-64`, `rr-65`, `rr-66`, `rr-68` and `rr-76`: 10 of the 12 Rust `row_rule` mutants that the 4,096-row golden file misses. `rr-06` and `rr-71` are not in the sample.
 
@@ -209,7 +209,7 @@ What the bulk step catches that the golden files do not. The 4,096-row golden si
 | 600,000 | 49 |
 | 800,000 | 50 |
 
-All mutants of the other 17 measured models are caught within 4,517 rows in every seed (`intervals_role` is the largest). `row_rule` needs 295,487 rows in the 10-seed sample, and 708,101 rows (`rr-66`) in the 50-seed sample.
+Every non-equivalent mutant of the other 17 measured models (a mutant belongs to the first model in its list row) is caught within 4,517 rows in every one of the 10 seeds (`intervals_role` is the largest). `row_rule` needs 295,487 rows in the 10-seed sample, and 708,101 rows (`rr-66`) in the 50-seed sample.
 
 Rerun:
 

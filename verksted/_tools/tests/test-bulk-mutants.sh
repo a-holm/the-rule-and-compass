@@ -3,7 +3,7 @@
 # Hermetic test of bulk-mutants.sh with a fake source tree and a fake vector generator: the schema text, the
 # refusal of a wrong occurrence count, the identical files of one seed, the first differing row of a seeded
 # mutant, the detection fractions of `table` and `summary`, and the rule for a generator failure (`FAILED`), a missing
-# id and seed pair, the golden seed, a `NOBUILD` line and the exit code 1 of a failed `scan` run.
+# id and seed pair, the golden seed, a `NOBUILD` line, a failed `scan` run and the message text of `die`.
 # Writes: a temp dir that it removes.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -89,5 +89,18 @@ check table-failed "$(tr '\t' ' ' < "$T/table" | tr '\n' ';')" "mutant 5 41 100;
 : > "$T/none.eq"
 bash "$BM" summary "$T/results4" "$T/none.eq" 5 41 100 2> /dev/null | head -4 | tr '\t' ' ' | tr '\n' ';' > "$T/summary"
 check summary-failed "$(cat "$T/summary")" "size caught_in_all_seeds of mean_detection seeds_with_full_catch;5 1 3 0.3333 0/2;41 1 3 0.6667 1/2;100 2 3 0.8333 1/2;"
+
+# die prints its message and nothing else
+mkdir -p "$T/nobin/tree/fk/src"
+RCSR_CPUS=2 bash "$BM" scan "$T/nobin" 100 1 3 > /dev/null 2> "$T/dieerr"; rc=$?
+check die-code-msg "$(cat "$T/dieerr")" "bulk-mutants: no built schema binary at $T/nobin/tree/fk/target/release/rcsr-formal-vectors; run prepare and build"
+check die-code-rc "$rc" "2"
+mkdir -p "$T/badref/tree/fk/target/release"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/badref/tree/fk/target/release/rcsr-formal-vectors"
+chmod +x "$T/badref/tree/fk/target/release/rcsr-formal-vectors"
+printf '1\tm1\tma\n' > "$T/badref/ids.tsv"
+RCSR_CPUS=2 bash "$BM" scan "$T/badref" 100 1 3 > /dev/null 2> "$T/dieerr"; rc=$?
+check die-plain-msg "$(cat "$T/dieerr")" "bulk-mutants: reference run failed (seed 3)"
+check die-plain-rc "$rc" "1"
 if [ "$fails" -ne 0 ]; then echo "test-bulk-mutants: $fails failures"; exit 1; fi
 echo "test-bulk-mutants: ok"
