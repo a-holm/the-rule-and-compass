@@ -12,6 +12,7 @@ formal/
   README.md           build commands
   THEOREMS.txt        theorem inventory
   THEOREMS.math.txt   theorem inventory of the math package
+  THEOREMS.float.txt  theorem inventory of the float package
   models.toml         source-span manifest of the models
   vectors/golden/     tracked golden vector files, written by rcsr-formal-vectors
   core/               Lake package rcsr_core, no Mathlib
@@ -46,8 +47,20 @@ formal/
     RcsrMath.lean     root module, imports every module
     RcsrMath/Basic.lean  link check of the two dependencies
     Audit.lean        trust audit program, namespace Rcsr.Math
-  spike-floatlib/     Lake package rcsr_spike_floatlib of the route decision (Float laws: route), depends on Mathlib, FloatLib and core
-    Spike.lean        laws A1 and A2 for the addition of Lean's Float
+  float/              Lake package rcsr_float, depends on Mathlib, FloatLib and core by path (Float laws: route)
+    lean-toolchain    same release as core
+    lakefile.toml     FloatLib by its full 40-digit revision
+    lake-manifest.json  tracked, pins every package by commit
+    RcsrFloat.lean    root module, imports every module
+    RcsrFloat/Basic.lean  bit patterns against FloatLib words: order key, NaN test, classes, zeros, sign flip
+    RcsrFloat/Value.lean  the value of a rounded result as a monotone function of the exact result (ov, G)
+    RcsrFloat/Adapted.lean  lemmas adapted from FloatLib's native bridges, with the FloatLib MIT notice
+    RcsrFloat/Add.lean  laws A1 to A3, S1 and S2 for natAdd and natSub
+    RcsrFloat/Mul.lean  laws M1 to M6 for natMul
+    RcsrFloat/Div.lean  laws D1 to D5 for natDiv
+    RcsrFloat/MinMax.lean  natMin and natMax, laws X1 and X2
+    RcsrFloat/Laws.lean  nativeOps and the theorem nativeLaws : ArithLaws nativeOps
+    Audit.lean        trust audit program, namespace Rcsr.FloatLaws, allow-list the three standard names
 ```
 
 ## Trust base
@@ -57,20 +70,20 @@ A theorem under the namespace `Rcsr` may depend only on:
 - `propext`, `Classical.choice`, `Quot.sound`
 - names of the form `<declaration>._native.bv_decide.ax_<n>_<m>`, one per use of `bv_decide`
 
-`bv_decide` trusts an LRAT certificate checked by a verified checker that runs as compiled code. Assumptions of a proof are hypotheses or structure fields, never declared facts.
+`bv_decide` trusts an LRAT certificate checked by a verified checker that runs as compiled code. Assumptions of a proof are hypotheses or structure fields, never declared facts. The theorems of `formal/float` (namespace `Rcsr.FloatLaws`) may depend on the three standard names only: its audit has no SAT entry, and no theorem of `formal/core` is used there.
 
 ## Source rules
 
 - Refused words in `formal/**/*.lean`, comments included: `sorry`, `axiom`, `native_decide`, `implemented_by`, `extern`, `unsafe`, `csimp`, `opaque`. Check with `grep -w`.
-- `bv_decide` appears only in the macro `rcsr_bv` of `Prim.lean` (timeout 600 s) and in `Audit.lean`. Every proof calls `rcsr_bv`.
+- `bv_decide` appears only in the macro `rcsr_bv` of `Prim.lean` (timeout 600 s) and in the `Audit.lean` files of `core` and `math`. Every proof calls `rcsr_bv`. No file of `formal/float` contains it.
 - Models that feed the SAT tactic use `bif` or Boolean operators, not nested `if` on a `Bool` used as a `Prop`.
-- One module per Rust module. `RcsrCore.lean` imports every module; an unimported file is neither built nor audited.
+- One module per Rust module. `RcsrCore.lean`, `RcsrMath.lean` and `RcsrFloat.lean` import every module of their package; an unimported file is neither built nor audited.
 - Each module starts with a doc comment that has a `Limits` paragraph.
 - Names: `Rcsr.<Module>`, lower camel case functions.
 
 ## Theorem inventory
 
-`formal/THEOREMS.txt` is the exact stdout of the audit: one line `<full name> <kernel|bv_decide>` per theorem, sorted. A deleted or weakened theorem changes the file. Regenerate with the audit command below and commit the result.
+`formal/THEOREMS.txt` is the exact stdout of the audit: one line `<full name> <kernel|bv_decide>` per theorem, sorted. A deleted or weakened theorem changes the file. Regenerate with the audit command below and commit the result. `formal/THEOREMS.math.txt` and `formal/THEOREMS.float.txt` are the same for the math and float packages.
 
 ## Build and audit
 
@@ -194,9 +207,11 @@ lake update          # writes lake-manifest.json, clones the packages into .lake
 lake exe cache get   # unpacks the prebuilt Mathlib objects
 ```
 
-Shared packages: each worktree would otherwise hold its own 7.4 GB copy of `.lake/packages`. The machine key `LEAN_PACKAGES` (override `RCSR_LEAN_PACKAGES`) names a directory on the large volume. The packages of one manifest live in `<LEAN_PACKAGES>/<first 16 hex digits of sha256 of formal/math/lake-manifest.json>/packages/`; the cache key is the manifest hash, not the Mathlib tag, because the manifest pins the 8 other packages too. A manifest change gives a new directory; the old one stays until removed by hand.
+Shared packages: each worktree would otherwise hold its own 7.4 GB copy of `.lake/packages`. The machine key `LEAN_PACKAGES` (override `RCSR_LEAN_PACKAGES`) names a directory on the large volume. The packages of one manifest live in `<LEAN_PACKAGES>/<first 16 hex digits of sha256 of formal/<package>/lake-manifest.json>/packages/`; the cache key is the manifest hash, not the Mathlib tag, because the manifest pins the 8 other packages too. A manifest change gives a new directory; the old one stays until removed by hand. `formal/float` has its own manifest (FloatLib added), so it has its own shared directory.
 
-`verksted/_tools/formal-packages.sh <worktree>` links `formal/math/.lake/packages` to the shared directory. If the shared directory is missing and `.lake/packages` is a real directory (after the network steps), it moves that directory there and links it. If neither exists it prints the two commands and exits 3. A link to another hash is replaced. It never deletes a shared directory.
+`verksted/_tools/formal-packages.sh <worktree> [math|float]` links `formal/<package>/.lake/packages` (default `math`) to the shared directory. If the shared directory is missing and `.lake/packages` is a real directory (after the network steps), it moves that directory there and links it. If neither exists it prints the network commands and exits 3. A link to another hash is replaced. It never deletes a shared directory.
+
+First population of the float packages, with network, in the private directory `formal/float/.lake/packages`: copy the shared packages of `formal/math` there (Mathlib with its prebuilt objects; the 9 package revisions are those of `formal/math`), clone FloatLib and check out the revision of `formal/float/lake-manifest.json`, then run `formal-packages.sh <worktree> float`. `formal-packages.sh` prints these commands with the paths filled in. FloatLib has no prebuilt objects: the first `lake build` in `formal/float` builds them into the shared directory, under the lock below.
 
 Remove the `.lake/packages` link before running `lake update` or editing the manifest by hand: an update through the link would change the shared directory of the old hash. Run `formal-packages.sh` again afterwards.
 
@@ -211,20 +226,30 @@ flock "$(readlink -f .lake/packages)/../build.lock" lake build
 
 The audit is `lake env lean --run Audit.lean` in `formal/math`. It lists theorems under `Rcsr.Math` only, and its output equals `formal/THEOREMS.math.txt`. The allow-list is the one of `core`; Mathlib theorems use the three standard names.
 
+`formal/float` builds with `lake build --wfail`; Lake prints no warning for it. Its audit lists theorems under `Rcsr.FloatLaws` only, and its output equals `formal/THEOREMS.float.txt`. Its allow-list is the three standard names.
+
+```sh
+verksted/_tools/formal-packages.sh . float
+cd formal/float
+flock "$(readlink -f .lake/packages)/../build.lock" lake build --wfail
+lake env lean --run Audit.lean > /tmp/audit-float.out
+diff /tmp/audit-float.out ../THEOREMS.float.txt
+```
+
 ## Toolchain
 
-`formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`; `formal/math/lean-toolchain` is identical. elan installs it. A toolchain change is its own issue, re-runs every proof and updates `formal/math/lake-manifest.json` (a new Mathlib release and a new shared packages directory).
+`formal/core/lean-toolchain` pins `leanprover/lean4:v4.36.0`; `formal/math/lean-toolchain` and `formal/float/lean-toolchain` are identical. elan installs it. A toolchain change is its own issue, re-runs every proof and updates `formal/math/lake-manifest.json` and `formal/float/lake-manifest.json` (a new Mathlib release and new shared packages directories).
 
 ## Gate
 
 `verksted/_tools/formal.sh <worktree> <tag>` runs every Lean-side check once on an integration tip. Stage `03_full_gate` calls it after `gate.sh`. A pull request runs only the Rust lint `formal_sync`; it needs no Lean.
 
-Steps, in order. Every step runs even when an earlier one failed, except that `math-packages` exits 3 at once when no shared packages exist.
+Steps, in order. Every step runs even when an earlier one failed, except that `math-packages` and `float-packages` exit 3 at once when no shared packages exist.
 
 | Step | Check |
 |---|---|
-| toolchain | `formal/core/lean-toolchain` and `formal/math/lean-toolchain` (when present) are identical |
-| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in the two `Audit.lean` files; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean`, every file under `formal/math/RcsrMath/` by `RcsrMath.lean` |
+| toolchain | `formal/core/lean-toolchain`, `formal/math/lean-toolchain` and `formal/float/lean-toolchain` (when present) are identical |
+| source-rules | no refused word; `bv_decide` only in the macro of `Prim.lean` and in the `Audit.lean` files of `core` and `math`; every file under `formal/core/RcsrCore/` is imported by `RcsrCore.lean`, every file under `formal/math/RcsrMath/` by `RcsrMath.lean`, every file under `formal/float/RcsrFloat/` by `RcsrFloat.lean` |
 | build | `lake build --wfail` |
 | audit | `lake env lean --run Audit.lean` exits 0 |
 | inventory | the audit output equals `formal/THEOREMS.txt` |
@@ -236,6 +261,11 @@ Steps, in order. Every step runs even when an earlier one failed, except that `m
 | math-audit | `lake env lean --run Audit.lean` in `formal/math` exits 0 |
 | math-inventory | the math audit output equals `formal/THEOREMS.math.txt` |
 | math-replay | `lake env leanchecker <module>` for each module under `formal/math/RcsrMath/`, no retry |
+| float-packages | runs only when `formal/float/lakefile.toml` exists: `formal-packages.sh <worktree> float` links the shared packages; exit 3 of it is exit 3 of the gate |
+| float-build | `lake build --wfail` in `formal/float` under `flock`; fails on a nonzero exit or a `Built Mathlib.` line |
+| float-audit | `lake env lean --run Audit.lean` in `formal/float` exits 0 |
+| float-inventory | the float audit output equals `formal/THEOREMS.float.txt` |
+| float-replay | `lake env leanchecker <module>` for each module under `formal/float/RcsrFloat/`, no retry |
 
 Lean and cargo commands run through the build slot. The script prints `<step>: ok` or `<step>: FAILED (rc=<n>)` per step, then
 
@@ -244,11 +274,11 @@ formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mat
 tested: <sha>
 ```
 
-It writes `<tag>-formal.log`, `<tag>-formal-theorems.txt` and, with `formal/math`, `<tag>-formal-theorems-math.txt` and `<tag>-formal-math-build.txt` to the gates directory. `mathlib=` is the first 12 hex digits of the Mathlib revision in `formal/math/lake-manifest.json`; `theorems` and `bv_decide` count both inventories. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
+It writes `<tag>-formal.log`, `<tag>-formal-theorems.txt` and, with `formal/math`, `<tag>-formal-theorems-math.txt` and `<tag>-formal-math-build.txt`, with `formal/float`, `<tag>-formal-theorems-float.txt` and `<tag>-formal-float-build.txt` to the gates directory. `mathlib=` is the first 12 hex digits of the Mathlib revision in `formal/math/lake-manifest.json`; `theorems` and `bv_decide` count every inventory. The script fails when `mismatches` is not 0, when no theorem is listed or when no vector was replayed.
 
-Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed) or the math package has no shared packages.
+Exit codes: 0 every step passed; 1 a step failed; 2 usage; 3 the Lean toolchain is missing (no `ELAN_BIN`, no `lake` or `elan` there, or the release is not installed) or the math or float package has no shared packages.
 
-The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. The key `LEAN_PACKAGES` names the shared packages directory of the math package. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
+The machine key `ELAN_BIN` in the local `machine.md` names the directory that holds `lake` and `elan`; `RCSR_ELAN_BIN` overrides it. The key `LEAN_PACKAGES` names the shared packages directory of the math and float packages. There is no skip mode: a machine without the toolchain fails the gate with exit 3.
 
 ## What is proven
 
@@ -278,6 +308,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 | soundness of the libm row rules `exp`, `tanh`, `logistic`, `gauss` (`exp_guarded`, `exp_raw`, `tanh`, `logistic`, `gauss` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms `Exp`, `Tanh`, `Logistic`, `Gauss` of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Libm.lean` | `exp_sound`, `tanh_sound`, `logistic_sound`, `gauss_sound`, `expRaw_sound`, `dn_le_value`, `value_le_up`, `one_add_ge_one`, `toInt_neg_of_nonneg` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed, under the libm hypotheses `LibmPair ivf cpuf u.toInt` with `0 <= u.toInt` and `ExpRange` or `TanhRange` (see Libm hypotheses of the row check); the widening `u` is a parameter, `CHECK_ULPS = 64` is one instance; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `add_zero`, `div_nan_iff`, `div_den_pos`, `min_key`, `max_key`, `mul_self_nonneg`, `neg_mul`, and those of `squareIv_sound`; `evalExp` (`+inf` above 700), `evalLogistic` (`1 / (1 + cpuExp (-x))`) and `evalGauss` (`cpuExp ((-x) * x)`) restate the evaluator arms by hand, and no vector covers them; no theorem says that a libm satisfies the hypotheses; the model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes (Row rules: tie to the code) |
 | soundness of the row check for a whole tree: the recursion of `row_iv` over a tree of the 15 operators `compile_check_program` accepts (`rcsr-engine/src/flat_bound/rows.rs`), against `eval` in `rcsr-engine/src/expr.rs` on those operators; congruence of `eval` over zero signs and NaN payloads | `RcsrCore/FlatBound/Interval/Tree.lean`, `RcsrCore/FlatBound/Interval/Congr.lean` | `ivOfTree_sound`, `device_sound`, `mirror_sound`, `eval_congr`, `contains_congr`, `evalUn_congr`, `evalBin_congr`, `cpu_congr`, `same_of`, `same_trans` | for every tree, constants and inputs included, and every row, `ivOfTree` contains the `eval` value, NaN state included, and no endpoint is NaN; `ivOfTree_sound`: every widening `u` with `0 <= u.toInt`, hypotheses `ArithLaws O`, `LibmPair ivExp cpuExp u.toInt`, `LibmPair ivTanh cpuTanh u.toInt`, `ExpRange cpuExp`, `TanhRange cpuTanh`; `device_sound`: `u = CHECK_ULPS = 64`, device libm at the endpoints and CPU libm in the evaluator, hypotheses `ArithLaws O`, `LibmPair devExp cpuExp 64`, `LibmPair devTanh cpuTanh 64`, `ExpRange cpuExp`, `TanhRange cpuTanh`; `mirror_sound`: one libm on both sides (the host mirror in `rows.rs`), hypotheses `LibmPair cpuExp cpuExp 64`, `LibmPair cpuTanh cpuTanh 64` and the same laws and ranges; `eval_congr`: rows that are `Same` at every input give `Same` values, hypotheses `ArithLaws O`, `CpuFn cpuExp`, `CpuFn cpuTanh`, `ExpRange cpuExp`; the fields `CpuFn.nan` and `CpuFn.zero_sign` are assumptions about the CPU libm; `contains_congr`: `Contains v p` and `Same p q` give `Contains v q`; `eval` restates 17 arms of the Rust `eval` by hand; see What the tree theorem does not say |
 | exactness of the row check for a libm-free tree: the recursion of `row_iv` over a tree of constants, inputs and the 11 operators `neg`, `abs`, `square`, `add`, `sub`, `mul`, `div`, `min`, `max`, `greater`, `if` (`rcsr-engine/src/flat_bound/rows.rs`), against `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Pure.lean` | `pure_tree_point`, `point_exact`, `finishNan_exact`, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `corners_exact`, `unaryNan_exact`, `neg_exact`, `abs_exact`, `square_exact`, `minMax_exact`, `greater_exact`, `select_exact` | a statement about the Lean model, not about the compiled code: for every tree with `Tree.libmFree` and every row, `ivOfTree` is exactly the `eval` value (`PointOf`): the certain-NaN row when the value is NaN, else state `no` and both endpoints with the key of the value, so no widening and no `maybe`; hypothesis `ArithLaws O` only, for any libm functions and any widening `u`, because such a tree reads neither; keys only, so the sign of a zero is not stated (`zero_step`); trees with `exp`, `tanh`, `logistic` or `gauss` widen by design and are not covered; the tie to `rows.rs` is the one of the tree theorem, see What the tree theorem does not say |
+| the 18 arithmetic laws (`ArithLaws`) for `+ - * /` of Lean's `Float` on bit patterns and for `f64::min`, `f64::max` restated through the order key (the operations `Ops` of the interval proofs) | `formal/float/RcsrFloat/Laws.lean`, with `Add.lean`, `Mul.lean`, `Div.lean`, `MinMax.lean` | `nativeLaws`, `natAdd_nan_iff`, `natAdd_mono`, `natAdd_zero`, `natSub_nan_iff`, `natSub_mono`, `natMul_nan_iff`, `natMul_mono_left`, `natMul_anti_left`, `natMul_comm`, `natMul_self_nonneg`, `natMul_neg`, `natDiv_nan_iff`, `natDiv_mono_num`, `natDiv_anti_num`, `natDiv_den_pos`, `natDiv_den_neg`, `natMin_key`, `natMax_key` | a statement about Lean's logical model of `Float` (`Float.Model`): that compiled Rust, CUDA or Lean arithmetic equals the model is not proven; the operands are read with `Float.ofBits`, which maps every NaN pattern to one NaN; `natMin` and `natMax` restate `f64::min` and `f64::max` by hand, tied to Rust by the test fields `min_key` and `max_key` of `ieee_order_laws`; no theorem of `formal/core` is used, only its definitions; see Float laws: route |
 
 ### Interval soundness: model and hypotheses
 
@@ -285,7 +316,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 
 Three kinds of hypothesis stand behind every later soundness theorem:
 
-- 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. Evidence: the Rust test `ieee_order_laws` (see Float laws: evidence).
+- 18 arithmetic laws, the fields of `ArithLaws` for the operations `+ - * /`, `f64::min` and `f64::max` in the structure `Ops`. They are assumptions about IEEE 754 round-to-nearest arithmetic. Each theorem that needs a law takes it as an argument. All 18 are theorems for Lean's `Float`: `nativeLaws : ArithLaws nativeOps` in `formal/float` (see Float laws: route), with `+ - * /` of Lean's `Float` read through `Float.ofBits` and `f64::min`, `f64::max` restated through the order key. The theorem is about Lean's logical model `Float.Model`; that the compiled Rust or CUDA arithmetic equals that model is not proven, so for the code the laws stay hypotheses. Evidence for the code: the Rust test `ieee_order_laws` (see Float laws: evidence).
 - Libm hypotheses: `exp` and `tanh` enter the rules as function parameters `ivExp` and `ivTanh`, constrained by the structures `LibmPair`, `ExpRange` and `TanhRange` of `Libm.lean` (see Libm hypotheses of the row check).
 - Hand-written models: `feq`, `flt`, `fle` (IEEE comparisons), `fneg` and `fabs` (sign-bit operations), the 9 constants of `Order.lean` (`PINF`, `NINF`, `ZERO`, `ONE`, `NEG_ONE`, `GUARD`, `NEG_GUARD`, `EXP_LIMIT` in the rules, `NAN` in the evaluator models) and the rule definitions of `Rules.lean` restate the Rust text by hand. The model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes. Evidence for the constants: `model_constants` in `ieee_order_laws` compares the bits of the literals `1e-12` and `700.0` (GUARD and EXP_LIMIT) and the order keys of 1.0, +inf and -0.0 with numbers typed into the test. The other constants have no test of their own, and no test reads the constants of `Order.lean` or compares them with the Rust literals; the `row_rule` replay of #1516 uses the eight rule constants through the rule definitions, and `NAN` is outside the replay.
 
@@ -314,34 +345,35 @@ Hashes. The model `row_rules` in `formal/models.toml` has the 26 Rust functions 
 
 ### Float laws: evidence
 
-The 18 laws of `ArithLaws` are hypotheses of the P4 theorems, not proven facts. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the bits of two Rust literals and three order keys against typed numbers (see Interval soundness: model and hypotheses). `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
+The 18 laws of `ArithLaws` are hypotheses of the P4 theorems. `nativeLaws` proves them for Lean's `Float.Model` (Float laws: route); for the compiled arithmetic of Rust and CUDA they are not proven. `rcsr-engine/tests/ieee_order_laws.rs` checks each one on the hardware arithmetic, one test per field with the same name. Each test runs the full directed grid of 29 values (all 1 to 4 operand tuples) and 1,000,000 random tuples from a fixed seed. `model_constants` checks the bits of two Rust literals and three order keys against typed numbers (see Interval soundness: model and hypotheses). `law_fields_have_tests` in `formal_sync.rs` fails when a field of `ArithLaws` has no test or a law test names no field. The test runs in the default round-to-nearest mode and must not be built with a fast-math flag; the crate has none. No law fixes the sign of a zero result or a NaN payload, and no law divides by a zero.
 
 ### Float laws: route
 
-Decision A: adopt FloatLib in a new package `formal/float`. The laws A1 and A2 of `ArithLaws` are proven for the addition of Lean's `Float` in the spike package `formal/spike-floatlib` (`natAdd_nan_iff`, `natAdd_mono` in `Spike.lean`, in the form of the fields `add_nan_iff` and `add_mono`). The other 16 fields and the theorem `ArithLaws nativeOps` are not proven (#1604); the laws stay hypotheses with the evidence above.
+Decision A of #1502: FloatLib in the package `formal/float`. `nativeLaws : ArithLaws nativeOps` in `RcsrFloat/Laws.lean` proves all 18 fields of `ArithLaws`:
 
-FloatLib: `github.com/lean-dojo/FloatLib`, revision `7835e85cafd3cc9af7ebfe194fa36c51f5e7a97c`, MIT licence, 1,833 Lean files and 389,410 lines under `FloatLib/` and `FloatLib.lean`, Lean `v4.36.0`. `lakefile.toml` needs the full 40-digit revision: Lake 5.0.0 does not resolve the short form.
+| Fields | Operation of `nativeOps` | Theorems |
+|---|---|---|
+| A1 to A3 | `natAdd a b = (Float.ofBits ⟨a⟩ + Float.ofBits ⟨b⟩).toBits.toBitVec` | `natAdd_nan_iff`, `natAdd_mono`, `natAdd_zero` |
+| S1, S2 | `natSub`, Lean's `-` the same way; `natSub x y = natAdd x (fneg y)` (`natSub_eq_natAdd`) | `natSub_nan_iff`, `natSub_mono` |
+| M1 to M6 | `natMul`, Lean's `*` | `natMul_nan_iff`, `natMul_mono_left`, `natMul_anti_left`, `natMul_comm`, `natMul_self_nonneg`, `natMul_neg` |
+| D1 to D5 | `natDiv`, Lean's `/` | `natDiv_nan_iff`, `natDiv_mono_num`, `natDiv_anti_num`, `natDiv_den_pos`, `natDiv_den_neg` |
+| X1, X2 | `natMin`, `natMax`: a NaN operand is ignored, else the operand with the smaller (larger) key, the left one on equal keys | `natMin_key`, `natMax_key` |
 
-| # | Measurement | Value | Limit | Holds |
-|---|---|---|---|---|
-| C1 | both theorems proven; refused words of the source rules in `Spike.lean` | 2 of 2; 0 matches | both; 0 | yes |
-| C2 | `#print axioms` of both theorems | `propext`, `Classical.choice`, `Quot.sound` | a subset of these three | yes |
-| C3 | cold build, `lake build --wfail` on 4 cores, FloatLib and spike objects removed, Mathlib objects kept | 7 min 57 s wall, exit 0, 0 Mathlib modules built | 30 min | yes |
-| C4 | FloatLib modules in the import closure of `Spike` | 292 | 400 | yes |
-| C5 | lines of `Spike.lean` outside comments and blank lines, definitions and helper lemmas included | 384 of 490 | 400 | yes |
-| C6 | Mathlib revisions in `lake-manifest.json` | one, `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`; all 9 package revisions equal those of `formal/math` | one, `fc4f59e5` | yes |
+Proof shape: a bit pattern is read as a FloatLib word of `binary64`. The order key is FloatLib's `adjacencyRank` minus 2^63 (`rank_key`), so on non-NaN words the key order is the order of `toEReal` (`key_le_iff`). For non-NaN operands and a non-NaN result, the value of the result is `G` of the exact extended-real result (`toEReal_natAdd`, `toEReal_natMul`, `toEReal_natDiv`), and `G` is monotone (`G_mono`). `G` covers overflow: a result is the nearest-even rounding of the exact value while that rounding is at most the largest finite value, else the infinity of its sign (`toEReal_round` for sums and products, `toEReal_div_finite` for quotients).
 
 Limits of the result:
 
-- C4 depends on the import set. `Spike.lean` imports 5 FloatLib modules below the native bridge and holds an adaptation, 2 lemmas, of FloatLib's `add_eq_ofModel_add_of_isFinite`. Importing that theorem from `FloatLib.Floats.Formats.IEEE754.Native.AddSub` instead gives a closure of 415 modules (cold build 12 min 32 s), above the limit.
-- The theorems are about Lean's logical model of `Float` (`Float.Model`). The compiled addition is not tied to the model by a proof.
-- `natAdd` reads its operands with `Float.ofBits`, which maps every NaN pattern to one NaN.
-- No theorem of `formal/core` proven with `bv_decide` is used: C2 excludes it. The spike uses the definitions of `RcsrCore/Prim.lean` only and proves its own bridge from `Prim.key` to FloatLib's `adjacencyRank`.
-- `formal.sh` checks the spike package in its source-rules step only (refused-word greps over all of `formal/` outside `.lake`). Its Lean build, trust audit, theorem inventory and kernel replay cover `formal/core` and `formal/math`, not the spike. The `.lake/packages` of the spike is a private directory; the shared packages directory is keyed to the manifest of `formal/math` only.
+- The theorem is about Lean's logical model of `Float` (`Float.Model`). That compiled Rust, CUDA or Lean arithmetic equals the model is not proven; for the code the laws stay hypotheses with the evidence above.
+- The operands are read with `Float.ofBits`, which maps every NaN pattern to one NaN, and every NaN result of `Float.Model` is the canonical NaN. No law states a NaN payload or the sign of a zero result.
+- `natMin` and `natMax` restate `f64::min` and `f64::max` through the key by hand; the tie to Rust is the test fields `min_key` and `max_key`. `nativeOps` of `formal/core/Check.lean` (the replay of the row rules) has the same `+ - * /` but defines min and max through `Float.isNaN` and the comparison of Lean's `Float`; that definition is not covered by `nativeLaws`.
+- Only definitions of `formal/core` are used (`Prim.lean`, `Order.lean`, `Laws.lean`), no theorem: core theorems proven with `bv_decide` fall outside the allow-list of `formal/float`.
+- FloatLib's public bridges `IEEE754.Native.AddSub` and `IEEE754.Native.MulDiv` raise the import closure to 417 FloatLib modules. `RcsrFloat/Adapted.lean` restates the steps the laws need on the modules below them (from `add_eq_ofModel_add_of_isFinite`, `toModel_neg`, `mul_eq_ofModel_mul_of_isFinite` and the overflow lemmas behind `div_eq_ofModel_div_of_isFinite`), under the FloatLib MIT notice. The closure of `RcsrFloat` is 293 FloatLib modules.
 
-Mutations: with the hypothesis on the first sum removed from `natAdd_mono`, `lean` exits 1 (3 errors, `Unknown identifier n1`); the statement is false (the kernel refutes it). With the disjunct `key x = TOPi ∧ key y = -TOPi` removed from `natAdd_nan_iff`, `lake build --wfail` exits 1. Removing the hypothesis on the second sum does not give a red test: that statement also holds for `natAdd`, because every NaN of Lean's `Float` is the canonical NaN.
+FloatLib: `github.com/lean-dojo/FloatLib`, revision `7835e85cafd3cc9af7ebfe194fa36c51f5e7a97c`, MIT licence, 1,833 Lean files and 389,410 lines under `FloatLib/` and `FloatLib.lean`, Lean `v4.36.0`. `lakefile.toml` needs the full 40-digit revision: Lake 5.0.0 does not resolve the short form. `lake-manifest.json` has one Mathlib revision, `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`; all 9 package revisions equal those of `formal/math`.
 
-Build: `cd formal/spike-floatlib && lake build --wfail`, after `lake update FloatLib` (network) in a private `.lake/packages`.
+Mutations: `natMul_nan_iff` without the disjunct `key x = 0 ∧ (key y = TOPi ∨ key y = -TOPi)`, and `natDiv_mono_num` with `0 ≤ key y` in place of `0 < key y`, each make `lake build --wfail` exit 1, and the kernel refutes both statements (`+0.0 * +inf` is NaN; `-1.0 / -0.0` is `+inf` and `1.0 / -0.0` is `-inf`, and `-0.0` has key 0). The same two changes in the fields of `ArithLaws` make the build of `nativeLaws` exit 1.
+
+Build and audit: see Mathlib package.
 
 ### Libm hypotheses of the row check
 
@@ -364,7 +396,7 @@ The soundness of `exp`, `tanh`, `logistic` and `gauss` in `Libm.lean` rests on 9
 ### What the tree theorem does not say
 
 - It is a theorem about the Lean model of the rules. The tie to `rows.rs` is the vector replay and the span hashes of #1516; the tie to `check_rows.h` is the `mirror` span hash and the device tests of #1051.
-- It assumes the 18 arithmetic laws (evidence: the Rust test `ieee_order_laws`, #1505) and the libm hypotheses (evidence: #1477, #1488, #1501).
+- It assumes the 18 arithmetic laws (evidence: the Rust test `ieee_order_laws`, #1505; `nativeLaws` proves them for Lean's `Float.Model`, not for the compiled code) and the libm hypotheses (evidence: #1477, #1488, #1501).
 - It assumes IEEE arithmetic on the CPU side: no flush-to-zero worker (#1503).
 - It does not cover the encoder, the stack machine, the thresholds or the settle rule.
 

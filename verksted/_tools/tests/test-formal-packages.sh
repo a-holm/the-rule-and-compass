@@ -84,8 +84,39 @@ has key-unset-msg "$T/err" 'LEAN_PACKAGES'
 
 run "$T/nonexistent"; check no-manifest "$?" 2
 run; check usage-none "$?" 2
+run "$T/b" math extra; check usage-three "$?" 2
+run "$T/b" other; check usage-unknown-package "$?" 2
 bash "$TOOL" --help > "$T/help" 2>&1; check help "$?" 0
-has help-usage "$T/help" '^Usage: formal-packages.sh <worktree>$'
+has help-usage "$T/help" '^Usage: formal-packages.sh <worktree> \[math\|float\]$'
+
+# mkf <name>: a fixture worktree with the math manifest of `a` and a float manifest that pins FloatLib
+mkf() {
+  mk "$1" '{"name": "a"}'
+  mkdir -p "$T/$1/formal/float"
+  printf '{"packages":\n [{"url": "https://github.com/lean-dojo/FloatLib",\n   "rev": "7835e85cafd3cc9af7ebfe194fa36c51f5e7a97c",\n   "name": "FloatLib"}],\n "name": "rcsr_float"}\n' > "$T/$1/formal/float/lake-manifest.json"
+}
+mkf f
+hf=$(sha256sum "$T/f/formal/float/lake-manifest.json" | cut -c1-16)
+run "$T/f" float; check float-nothing-available "$?" 3
+has float-nothing-available-copy "$T/err" "cp -a $S/$ha/packages formal/float/.lake/packages"
+has float-nothing-available-clone "$T/err" 'git clone https://github.com/lean-dojo/FloatLib formal/float/.lake/packages/FloatLib'
+has float-nothing-available-rev "$T/err" 'checkout 7835e85cafd3cc9af7ebfe194fa36c51f5e7a97c$'
+check float-nothing-available-no-link "$(test -e "$T/f/formal/float/.lake/packages" && echo yes || echo no)" no
+check float-nothing-available-math-untouched "$(test -e "$T/f/formal/math/.lake" && echo yes || echo no)" no
+
+mkdir -p "$T/f/formal/float/.lake/packages/FloatLib"
+echo float > "$T/f/formal/float/.lake/packages/FloatLib/f"
+run "$T/f" float; check float-first-population "$?" 0
+check float-first-population-link "$(readlink "$T/f/formal/float/.lake/packages")" "$S/$hf/packages"
+check float-first-population-moved "$(cat "$S/$hf/packages/FloatLib/f")" float
+check float-own-directory "$(test "$hf" != "$ha" && echo yes)" yes
+check float-math-shared-untouched "$(cat "$S/$ha/packages/pkg/f")" data
+
+mkf g
+run "$T/g" float; check float-link-created "$?" 0
+check float-link-created-link "$(readlink "$T/g/formal/float/.lake/packages")" "$S/$hf/packages"
+run "$T/g"; check float-worktree-math-default "$?" 0
+check float-worktree-math-link "$(readlink "$T/g/formal/math/.lake/packages")" "$S/$ha/packages"
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
 echo "test-formal-packages: ok"
