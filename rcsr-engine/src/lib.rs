@@ -43,6 +43,8 @@ pub mod derivatives; // reserved, gated funding/OI/basis family
 pub mod devlog; // #211: optional development log
 #[cfg(test)]
 mod test_scratch; // #775: drop-removing temp dirs for the unit tests
+#[cfg(test)]
+mod op_coverage_tests; // #1458: operator-coverage matrix over every evaluator and analyser
 pub mod devreport; // #211: `rcsr dev-report`
 pub mod eval_soa;
 pub mod flat_bound;
