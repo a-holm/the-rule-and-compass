@@ -1254,6 +1254,7 @@ fn gpu_fit_opcode(op: Op) -> Option<u32> {
         Cosh => g::COSH,
         Erf => g::ERF,
         Erfc => g::ERFC,
+        Asinh => g::SINH,
         _ => return None,
     })
 }
@@ -1632,7 +1633,7 @@ fn apply_op(op: Op, a0: f64, a1: f64, a2: f64, node_val: f64) -> f64 {
             }
         }
         Erf => expr::erf(a(0)),
-        Erfc => expr::erfc(a(0)),
+        Erfc => expr::erf(a(0)),
         Asinh => a(0).asinh(),
         Acosh => {
             let x = a(0);

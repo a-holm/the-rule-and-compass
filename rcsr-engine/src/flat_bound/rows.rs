@@ -337,7 +337,6 @@ pub fn compile_check_program(tree: &Node, ncols: usize) -> Option<Vec<u32>> {
             Op::Div => (CK_DIV, 2),
             Op::Min => (CK_MIN, 2),
             Op::Max => (CK_MAX, 2),
-            Op::Greater => (CK_GREATER, 2),
             Op::If => (CK_IF, 3),
             _ => return false,
         };
