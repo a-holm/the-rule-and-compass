@@ -1,0 +1,201 @@
+#
+# Single-point behaviour mutants for the 18 measured vector models.
+# Format: id @@ models @@ file @@ occurrence @@ old @@ new
+#   models      comma list of the vector models the mutant is measured on: `scan` writes and compares their files for a Rust mutant, `lean-scan` replays them for a Lean mutant
+#   file        path from the repository root, with `<crate>` for the engine crate directory; .rs files are mutated as schemas, .lean files as text
+#   occurrence  k/n: the k-th of the n occurrences of the old text (n is checked)
+#   old, new    one-line texts; a Rust mutant is built as a branch `if crate::mutant::on(K) { new }` ahead of `{ old }`, so one build holds every Rust mutant
+# Mutants of one file may share the exact same old text; other spans never overlap.
+# Equivalent mutants are the ids of bulk-mutants.eq (one `id reason` line each).
+# error_order.rs: cmp_error
+ce-01 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/2 @@ v.is_nan() @@ (v.is_nan() && v.is_sign_positive())
+ce-02 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/2 @@ v == f64::INFINITY @@ v.abs() == f64::INFINITY
+ce-03 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/1 @@ class(a).cmp(&class(b)) @@ class(b).cmp(&class(a))
+ce-04 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/1 @@ a.partial_cmp(&b).unwrap_or(Ordering::Equal) @@ a.total_cmp(&b)
+ce-05 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/1 @@ a.partial_cmp(&b).unwrap_or(Ordering::Equal) @@ a.partial_cmp(&b).unwrap_or(Ordering::Less)
+ce-06 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/1 @@ class(a) == 0 @@ class(a) < 2
+ce-07 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/1 @@ a.partial_cmp(&b).unwrap_or(Ordering::Equal) @@ (a as f32).partial_cmp(&(b as f32)).unwrap_or(Ordering::Equal)
+ce-08 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/1 @@ class(a) == 0 @@ (class(a) == 0 && a != 0.0)
+# trading_gpu.rs: band_next
+bn-01 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ !score.is_finite() @@ false
+bn-02 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ score <= self.threshold - self.band @@ score < self.threshold - self.band
+bn-03 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ state.held >= self.min_hold @@ state.held > self.min_hold
+bn-04 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ state.held.saturating_add(1) @@ state.held.wrapping_add(1)
+bn-05 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ score.is_finite() && score > self.threshold + self.band @@ score > self.threshold + self.band
+bn-06 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ score.is_finite() && score > self.threshold + self.band @@ score.is_finite() && score >= self.threshold + self.band
+bn-07 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ state.held >= self.min_hold @@ true
+bn-08 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/1 @@ score.is_finite() && score > self.threshold + self.band @@ score.is_finite() && score > self.threshold - self.band
+bn-09 @@ band_next @@ <crate>/src/trading_gpu.rs @@ 1/2 @@ state.long @@ !state.long
+# flat_bound/rows.rs: ulps_step
+ul-01 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ !v.is_finite() @@ v.is_nan()
+ul-02 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ i64::MIN.wrapping_sub(i) @@ i64::MIN.wrapping_sub(i).wrapping_add(1)
+ul-03 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 2/2 @@ i64::MIN.wrapping_sub(i) @@ i64::MIN.wrapping_sub(i).wrapping_sub(1)
+ul-04 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ i.saturating_add(k) @@ i.wrapping_add(k)
+ul-05 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ i.clamp(-TOP, TOP) @@ i.clamp(-TOP, TOP - 1)
+ul-06 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ i.clamp(-TOP, TOP) @@ i.clamp(-TOP + 1, TOP)
+ul-07 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ i < 0 @@ i <= 0
+ul-08 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 2/2 @@ i < 0 @@ i <= 0
+ul-09 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ i.saturating_add(k) @@ i.saturating_add(k.clamp(-(1i64 << 62), 1i64 << 62))
+ul-10 @@ ulps_step,row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ ulps_step(v, -CHECK_ULPS) @@ ulps_step(v, -CHECK_ULPS + 1)
+# flat_bound/rows.rs: row rules
+rr-01 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.max(b) @@ a.min(b)
+rr-02 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a == NAN_CERTAIN || b == NAN_CERTAIN @@ a == NAN_CERTAIN && b == NAN_CERTAIN
+rr-03 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo == -FULL || a.hi == FULL @@ a.lo == -FULL && a.hi == FULL
+rr-04 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo <= 0.0 && a.hi >= 0.0 @@ a.lo < 0.0 && a.hi >= 0.0
+rr-05 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ if lo.is_nan() { -FULL } else { lo } @@ if lo.is_nan() { FULL } else { lo }
+rr-06 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ is_point(a) && is_point(b) @@ is_point(a) || is_point(b)
+rr-07 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/4 @@ inherited == NAN_CERTAIN @@ inherited >= NAN_MAYBE
+rr-08 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.hi == FULL && b.lo == -FULL) || (a.lo == -FULL && b.hi == FULL) @@ (a.hi == FULL && b.lo == -FULL)
+rr-09 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.hi == FULL && b.hi == FULL) || (a.lo == -FULL && b.lo == -FULL) @@ (a.hi == FULL && b.hi == FULL) || (a.lo == -FULL && b.lo == FULL)
+rr-10 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ clean(a.lo + b.lo, a.hi + b.hi) @@ clean(a.lo + b.lo, a.hi + b.lo)
+rr-11 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ clean(a.lo - b.hi, a.hi - b.lo) @@ clean(a.lo - b.lo, a.hi - b.hi)
+rr-12 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ c.iter().any(|v| v.is_nan()) @@ c[0].is_nan()
+rr-13 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ c.iter().copied().fold(FULL, f64::min) @@ c.iter().copied().fold(f64::MAX, f64::min)
+rr-14 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (contains_zero(a) && has_inf(b)) || (contains_zero(b) && has_inf(a)) @@ (contains_zero(a) && has_inf(b))
+rr-15 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ b.lo > -GUARD && b.hi < GUARD @@ b.lo >= -GUARD && b.hi < GUARD
+rr-16 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ b.lo < GUARD && b.hi > -GUARD @@ b.lo <= GUARD && b.hi > -GUARD
+rr-17 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ b.lo <= -GUARD @@ b.lo < -GUARD
+rr-18 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ b.hi.min(-GUARD) @@ b.hi.min(GUARD)
+rr-19 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ b.hi >= GUARD @@ b.hi > GUARD
+rr-20 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ b.lo.max(GUARD) @@ b.lo.max(-GUARD)
+rr-21 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ has_inf(a) && has_inf(part) @@ has_inf(a) || has_inf(part)
+rr-22 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ both_points && nan_possible && !zone @@ both_points && nan_possible
+rr-23 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ NAN_MAYBE.max(inherited) @@ NAN_MAYBE
+rr-24 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ lo.min(l) @@ lo.max(l)
+rr-25 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 2/2 @@ hi.max(h) @@ hi.min(h)
+rr-26 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ x / y @@ x * y
+rr-27 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (lo * lo, hi * hi) @@ (lo * lo, hi * lo)
+rr-28 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ lo >= 0.0 @@ lo > 0.0
+rr-29 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (0.0, (lo * lo).max(hi * hi)) @@ (0.0, (lo * lo).min(hi * hi))
+rr-30 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.nan == NAN_CERTAIN @@ a.nan >= NAN_MAYBE
+rr-31 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ RowIv { nan: a.nan, ..f(a) } @@ RowIv { nan: NAN_NO, ..f(a) }
+rr-32 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ RowIv { lo: -a.hi, hi: -a.lo, nan: NAN_NO } @@ RowIv { lo: -a.lo, hi: -a.hi, nan: NAN_NO }
+rr-33 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo >= 0.0 @@ a.lo > 0.0
+rr-34 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.hi <= 0.0 @@ a.hi < 0.0
+rr-35 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (-a.lo).max(a.hi) @@ (-a.lo).min(a.hi)
+rr-36 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo > EXP_LIMIT @@ a.lo >= EXP_LIMIT
+rr-37 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.hi > EXP_LIMIT @@ a.hi >= EXP_LIMIT
+rr-38 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ dn(a.lo.exp()).max(0.0) @@ dn(a.lo.exp())
+rr-39 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ up(a.hi.exp()) @@ a.hi.exp()
+rr-40 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ dn(a.lo.tanh()).max(-1.0) @@ dn(a.lo.tanh())
+rr-41 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ up(a.hi.tanh()).min(1.0) @@ up(a.hi.tanh())
+rr-42 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ 1.0 / (1.0 + ehi) @@ 1.0 / (1.0 + elo)
+rr-43 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ exp_raw(-a.hi, -a.lo) @@ exp_raw(-a.lo, -a.hi)
+rr-44 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ elo.max(0.0) @@ elo
+rr-45 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ ehi.min(1.0) @@ ehi
+rr-46 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.lo.min(b.lo), a.hi.min(b.hi)) @@ (a.lo.min(b.lo), a.hi.min(b.lo))
+rr-47 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.lo.max(b.lo), a.hi.max(b.hi)) @@ (a.lo.max(b.lo), a.hi.min(b.hi))
+rr-48 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo > b.hi @@ a.lo >= b.hi
+rr-49 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.hi <= b.lo @@ a.hi < b.lo
+rr-50 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ c.nan == NAN_CERTAIN || c.hi <= 0.0 @@ c.nan == NAN_CERTAIN || c.hi < 0.0
+rr-51 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ c.nan == NAN_NO && c.lo > 0.0 @@ c.nan == NAN_NO && c.lo >= 0.0
+rr-52 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ t.nan == NAN_CERTAIN && e.nan == NAN_CERTAIN @@ t.nan == NAN_CERTAIN || e.nan == NAN_CERTAIN
+rr-53 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ RowIv { nan: NAN_MAYBE, ..e } @@ RowIv { nan: NAN_MAYBE, ..t }
+rr-54 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ t.nan.max(e.nan) @@ t.nan.min(e.nan)
+rr-55 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ t.lo.min(e.lo) @@ t.lo.max(e.lo)
+rr-56 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ min_max(a, b, true) @@ min_max(a, b, false)
+rr-57 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ sub(a, b) @@ sub(b, a)
+rr-58 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ greater(a, b) @@ greater(b, a)
+rr-59 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ select(a, b, c) @@ select(a, c, b)
+rr-60 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ RowIv { nan: inherited, ..out } @@ RowIv { nan: NAN_NO, ..out }
+rr-63 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ x * y @@ x * y + 0.0
+# intervals.rs
+iv-01 @@ intervals_reaches,intervals_role,lockbox_box,lockbox_guard,lockbox_declared @@ <crate>/src/intervals.rs @@ 1/1 @@ t + purge.max(1) as i128 > start as i128 @@ t + purge.max(1) as i128 >= start as i128
+iv-02 @@ intervals_reaches,intervals_role,lockbox_box,lockbox_guard,lockbox_declared @@ <crate>/src/intervals.rs @@ 1/1 @@ t < end as i128 + embargo.max(0) as i128 @@ t <= end as i128 + embargo.max(0) as i128
+iv-03 @@ intervals_reaches,intervals_role,lockbox_box,lockbox_guard,lockbox_declared @@ <crate>/src/intervals.rs @@ 1/1 @@ t + purge.max(1) as i128 > start as i128 @@ t + purge.max(0) as i128 > start as i128
+iv-04 @@ intervals_reaches,intervals_role,lockbox_box,lockbox_guard,lockbox_declared @@ <crate>/src/intervals.rs @@ 1/1 @@ t < end as i128 + embargo.max(0) as i128 @@ t < end as i128 + embargo as i128
+iv-05 @@ intervals_interval_reaches,intervals_window_in_sample @@ <crate>/src/intervals.rs @@ 1/1 @@ a < b @@ true
+iv-06 @@ intervals_interval_reaches,intervals_window_in_sample @@ <crate>/src/intervals.rs @@ 1/1 @@ b as i128 - 1 + purge.max(1) as i128 > start as i128 @@ b as i128 + purge.max(1) as i128 > start as i128
+iv-07 @@ intervals_interval_reaches,intervals_window_in_sample @@ <crate>/src/intervals.rs @@ 1/1 @@ (a as i128) < end as i128 + embargo.max(0) as i128 @@ (a as i128) <= end as i128 + embargo.max(0) as i128
+iv-08 @@ intervals_inside,intervals_role @@ <crate>/src/intervals.rs @@ 1/1 @@ v.partition_point(|&(a, _)| a <= t) @@ v.partition_point(|&(a, _)| a < t)
+iv-09 @@ intervals_inside,intervals_role @@ <crate>/src/intervals.rs @@ 1/1 @@ p > 0 && t < v[p - 1].1 @@ p > 0 && t <= v[p - 1].1
+iv-10 @@ intervals_role,intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ purge.max(0) @@ purge
+iv-11 @@ intervals_role,intervals_effective @@ <crate>/src/intervals.rs @@ 3/3 @@ embargo.max(0) @@ embargo
+iv-12 @@ intervals_role @@ <crate>/src/intervals.rs @@ 1/1 @@ reaches(s, e, t, self.purge, self.purge) @@ reaches(s, e, t, self.purge, self.embargo)
+iv-13 @@ intervals_role @@ <crate>/src/intervals.rs @@ 1/1 @@ reaches(s, e, t, self.purge, self.embargo) @@ reaches(s, e, t, self.purge, 0)
+iv-14 @@ intervals_role @@ <crate>/src/intervals.rs @@ 1/2 @@ role == Role::Train @@ role != Role::Test
+iv-15 @@ intervals_role @@ <crate>/src/intervals.rs @@ 1/1 @@ inside(&d.validation, t) @@ (inside(&d.validation, t) && !inside(&d.train, t))
+iv-16 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/2 @@ s.saturating_sub(p1 - 1) @@ s.saturating_sub(p1)
+iv-17 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ e.saturating_add(self.embargo) @@ e.saturating_add(self.purge)
+iv-18 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ e.saturating_add(self.purge) @@ e.saturating_add(self.embargo)
+iv-19 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ zb <= pa || za >= pb @@ zb < pa || za >= pb
+iv-20 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ pa < za @@ pa <= za
+iv-21 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ zb < pb @@ zb <= pb
+iv-22 @@ intervals_effective @@ <crate>/src/intervals.rs @@ 1/1 @@ self.purge.max(1) @@ self.purge.max(0)
+iv-23 @@ intervals_window_in_sample @@ <crate>/src/intervals.rs @@ 1/1 @@ kept.iter().any(|&(a, b)| interval_reaches(start, end, a, b, purge, embargo)) @@ kept.iter().all(|&(a, b)| interval_reaches(start, end, a, b, purge, embargo))
+iv-24 @@ intervals_window_in_sample @@ <crate>/src/intervals.rs @@ 1/1 @@ kept.iter().any(|&(a, b)| interval_reaches(start, end, a, b, purge, embargo)) @@ kept.iter().skip(1).any(|&(a, b)| interval_reaches(start, end, a, b, purge, embargo))
+# lockbox.rs
+lb-01 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ start < self.end && end > self.start @@ start <= self.end && end > self.start
+lb-02 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ start < self.end && end > self.start @@ start < self.end && end >= self.start
+lb-03 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.start <= ts && ts < self.end @@ self.start < ts && ts < self.end
+lb-04 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.start <= ts && ts < self.end @@ self.start <= ts && ts <= self.end
+lb-05 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.start.saturating_sub(purge.max(1) - 1) @@ self.start.saturating_sub(purge.max(1))
+lb-06 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.start.saturating_sub(purge.max(1) - 1) @@ self.start.saturating_sub(purge.max(0) - 1)
+lb-07 @@ lockbox_box @@ <crate>/src/lockbox.rs @@ 1/1 @@ crate::intervals::reaches(self.start, self.end, t, purge, embargo) @@ crate::intervals::reaches(self.start, self.end, t, purge, 0)
+lb-08 @@ lockbox_guard @@ <crate>/src/lockbox.rs @@ 1/2 @@ self.allow || self.report_only @@ self.allow && self.report_only
+lb-09 @@ lockbox_guard @@ <crate>/src/lockbox.rs @@ 2/2 @@ self.allow || self.report_only @@ self.allow && self.report_only
+lb-10 @@ lockbox_guard @@ <crate>/src/lockbox.rs @@ 1/1 @@ start < l.end && end > l.start @@ start < l.end && end >= l.start
+lb-12 @@ lockbox_guard @@ <crate>/src/lockbox.rs @@ 1/1 @@ o.overlaps() @@ o.rows > 1
+lb-13 @@ lockbox_guard @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.also.iter() @@ None::<Lockbox>.iter()
+lb-14 @@ lockbox_declared @@ <crate>/src/lockbox.rs @@ 1/1 @@ purge.max(0) @@ purge
+lb-15 @@ lockbox_declared @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.embargo.seconds.max(0) @@ self.embargo.seconds
+lb-19 @@ lockbox_declared @@ <crate>/src/lockbox.rs @@ 1/1 @@ !self.reaches(ts, purge, embargo) @@ !self.reaches(ts, purge, 0)
+lb-20 @@ lockbox_guard @@ <crate>/src/lockbox.rs @@ 1/1 @@ self.overlap_reaching(times, 0, 0) @@ self.overlap_reaching(times, 1, 0)
+# cpcv.rs
+cp-01 @@ cpcv_hole @@ <crate>/src/cpcv.rs @@ 1/1 @@ t.div_euclid(DAY) * DAY @@ t / DAY * DAY
+cp-02 @@ cpcv_hole @@ <crate>/src/cpcv.rs @@ 1/1 @@ t.saturating_add(DAY - 1).div_euclid(DAY) * DAY @@ t.saturating_add(DAY).div_euclid(DAY) * DAY
+cp-03 @@ cpcv_hole @@ <crate>/src/cpcv.rs @@ 1/1 @@ l.start.saturating_sub(purge.max(1) - 1) @@ l.start.saturating_sub(purge.max(1))
+cp-04 @@ cpcv_hole @@ <crate>/src/cpcv.rs @@ 1/1 @@ l.embargo.max(purge).max(0) @@ l.embargo.max(purge)
+cp-06 @@ cpcv_usable @@ <crate>/src/cpcv.rs @@ 1/1 @@ zb <= a || za >= b @@ zb < a || za >= b
+cp-07 @@ cpcv_usable @@ <crate>/src/cpcv.rs @@ 1/1 @@ a < za @@ a <= za
+cp-08 @@ cpcv_usable @@ <crate>/src/cpcv.rs @@ 1/1 @@ zb < b @@ zb <= b
+cp-09 @@ cpcv_usable @@ <crate>/src/cpcv.rs @@ 1/1 @@ b > a @@ b >= a
+cp-10 @@ cpcv_slice @@ <crate>/src/cpcv.rs @@ 1/1 @@ e > s @@ e >= s
+# formal_vectors.rs: the NaN and zero normal forms of the writers
+fv-01 @@ f64_add,f64_sub @@ <crate>/src/formal_vectors.rs @@ 1/2 @@ v.is_nan() @@ (v.is_nan() && v.is_sign_positive())
+fv-02 @@ row_rule @@ <crate>/src/formal_vectors.rs @@ 1/1 @@ v == 0.0 @@ v.to_bits() == 0
+rr-64 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.hi == FULL && b.lo == -FULL) || (a.lo == -FULL && b.hi == FULL) @@ (a.lo == -FULL && b.hi == FULL)
+rr-65 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.hi == FULL && b.hi == FULL) || (a.lo == -FULL && b.lo == -FULL) @@ (a.hi == FULL && b.hi == FULL)
+rr-66 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (a.hi == FULL && b.hi == FULL) || (a.lo == -FULL && b.lo == -FULL) @@ (a.lo == -FULL && b.lo == -FULL)
+rr-67 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ (contains_zero(a) && has_inf(b)) || (contains_zero(b) && has_inf(a)) @@ (contains_zero(b) && has_inf(a))
+rr-68 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo <= 0.0 && a.hi >= 0.0 @@ a.lo <= 0.0 && a.hi > 0.0
+rr-69 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ both_points && nan_possible && !zone @@ both_points && !zone
+rr-70 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo == -FULL || a.hi == FULL @@ a.lo == -FULL
+rr-71 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ a.lo == -FULL || a.hi == FULL @@ a.hi == FULL
+rr-72 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ t.nan == NAN_CERTAIN && e.nan == NAN_CERTAIN @@ t.nan == NAN_CERTAIN && e.nan != NAN_NO
+rr-73 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 2/2 @@ has_inf(a) && has_inf(part) @@ has_inf(a) || has_inf(part)
+rr-74 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 2/2 @@ lo.min(l) @@ lo.max(l)
+rr-75 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/2 @@ hi.max(h) @@ hi.min(h)
+rr-76 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 1/1 @@ c.iter().copied().fold(-FULL, f64::max) @@ c.iter().copied().fold(f64::MIN, f64::max)
+rr-77 @@ row_rule @@ <crate>/src/flat_bound/rows.rs @@ 2/2 @@ x / y @@ x * y
+# Lean: Check.lean (the replay and the registry)
+lc-01 @@ row_rule @@ formal/core/Check.lean @@ 1/1 @@ | 30 => minMaxIv O a b true @@ | 30 => minMaxIv O a b false
+lc-02 @@ row_rule @@ formal/core/Check.lean @@ 1/1 @@ def checkUlps : W := 64#64 @@ def checkUlps : W := 63#64
+lc-03 @@ row_rule @@ formal/core/Check.lean @@ 1/1 @@ if key w = 0 then 0 else w @@ if w = 0 then 0 else w
+lc-04 @@ row_rule @@ formal/core/Check.lean @@ 1/1 @@ if w = 0 then .no else if w = 1 then .maybe else .certain @@ if w = 0 then .no else if w = 1 then .maybe else .maybe
+lc-05 @@ row_rule @@ formal/core/Check.lean @@ 1/1 @@ if a.isNaN then b else if b.isNaN then a else if b < a then b else a @@ if a.isNaN then a else if b.isNaN then a else if b < a then b else a
+lc-06 @@ intervals_role,intervals_effective @@ formal/core/Check.lean @@ 1/1 @@ | none => 0#64 | some .train => 1#64 | some .validation => 2#64 | some .test => 3#64 @@ | none => 0#64 | some .train => 1#64 | some .validation => 3#64 | some .test => 2#64
+lc-07 @@ lockbox_guard @@ formal/core/Check.lean @@ 1/1 @@ if flag has then [a, b] else [a] @@ if flag has then [a] else [a, b]
+lc-08 @@ band_next @@ formal/core/Check.lean @@ 1/1 @@ #[if s.long then 1 else 0, BitVec.ofNat 64 s.held] @@ #[if s.long then 1 else 0, BitVec.ofNat 64 (s.held % 4294967296)]
+# Lean: Rules.lean (the interval rules model)
+lr-01 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ flt NEG_GUARD b.lo && flt b.hi GUARD @@ flt NEG_GUARD b.lo && fle b.hi GUARD
+lr-02 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ if fle b.lo NEG_GUARD then @@ if flt b.lo NEG_GUARD then
+lr-03 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ if fle GUARD b.hi then @@ if flt GUARD b.hi then
+lr-04 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ fle a.lo ZERO && fle ZERO a.hi @@ flt a.lo ZERO && fle ZERO a.hi
+lr-05 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ feq a.lo NINF || feq a.hi PINF @@ feq a.lo NINF && feq a.hi PINF
+lr-06 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ else if t.nan = .certain then { e with nan := .maybe } @@ else if t.nan = .certain then { t with nan := .maybe }
+lr-07 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ else if flt b.hi a.lo then ⟨ONE, ONE, inherited⟩ @@ else if fle b.hi a.lo then ⟨ONE, ONE, inherited⟩
+lr-08 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ if fle ZERO lo then (O.mul lo lo, O.mul hi hi) @@ if flt ZERO lo then (O.mul lo lo, O.mul hi hi)
+lr-09 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ ⟨if flt EXP_LIMIT a.lo then PINF @@ ⟨if fle EXP_LIMIT a.lo then PINF
+lr-10 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ else ⟨O.max a.lo b.lo, O.max a.hi b.hi, inherited⟩ @@ else ⟨O.max a.lo b.lo, O.min a.hi b.hi, inherited⟩
+lr-11 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ ⟨O.div ONE (O.add ONE e.2), O.div ONE (O.add ONE e.1), .no⟩ @@ ⟨O.div ONE (O.add ONE e.1), O.div ONE (O.add ONE e.1), .no⟩
+lr-12 @@ row_rule @@ formal/core/RcsrCore/FlatBound/Interval/Rules.lean @@ 1/1 @@ if isPoint a && isPoint b then nanRow @@ if isPoint a || isPoint b then nanRow
+# Lean: F64.lean (binary64 add and sub on bit patterns)
+lf-01 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ (rem == half && q % 2 == 1) @@ (rem == half && q % 2 == 0)
+lf-02 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ if rem > half || @@ if rem ≥ half ||
+lf-03 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ let sh := min (52 - l) e @@ let sh := min (52 - l) (e + 1)
+lf-04 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ let bits := if 2047 * 2^52 ≤ bits then 2047 * 2^52 else bits @@ let bits := if 2047 * 2^52 < bits then 2047 * 2^52 else bits
+lf-05 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ if x.msb && y.msb then SIGN else 0#64 @@ if x.msb || y.msb then SIGN else 0#64
+lf-06 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ !isFinite y && x.msb != y.msb @@ !isFinite y && x.msb == y.msb
+lf-07 @@ f64_add,f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ else if !isFinite y then y @@ else if !isFinite y then x
+lf-08 @@ f64_sub @@ formal/core/RcsrCore/F64.lean @@ 1/1 @@ add x (y ^^^ SIGN) @@ add x (y ||| SIGN)
