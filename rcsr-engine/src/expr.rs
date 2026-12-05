@@ -2171,6 +2171,37 @@ fn range_even(a: OutputRange, at: impl Fn(f64) -> f64) -> OutputRange {
     }
 }
 
+/// Hull of a rising `f` over the argument range `a`: `f` at the two ends, each moved out by
+/// one ulp because the f64 library functions are not exactly monotone. An end at 0 stays,
+/// since each of these functions keeps the sign of its exact value, and a one-point `a`
+/// gives the exact value.
+fn range_rising(a: OutputRange, f: impl Fn(f64) -> f64) -> OutputRange {
+    let (lo, hi) = (f(a.lo), f(a.hi));
+    if a.lo == a.hi {
+        return range_of(lo, hi);
+    }
+    range_of(if lo == 0.0 { lo } else { next_down(lo) }, if hi == 0.0 { hi } else { next_up(hi) })
+}
+
+/// Bound of `f64::atanh` for `v` in `(-1, 1)`: with `next_down` a lower bound over the
+/// arguments at or above `v`, with `next_up` an upper bound over those at or below it.
+/// `f64::atanh(v)` is `0.5 * ln_1p(2v / (1 - v))`; for a negative `v` the rounding of `1 - v`
+/// lets it fall between neighbouring arguments, so the quotient first moves four ulps.
+fn atanh_bound(v: f64, step: fn(f64) -> f64) -> f64 {
+    let mut q = (2.0 * v) / (1.0 - v);
+    if v < 0.0 {
+        for _ in 0..4 {
+            q = step(q);
+        }
+    }
+    let b = 0.5 * q.ln_1p();
+    if b == 0.0 {
+        b
+    } else {
+        step(b)
+    }
+}
+
 /// #848: range of `n` over all real inputs in exact arithmetic. One visit per
 /// node. An operator with no rule returns the whole real line, so the range
 /// only claims what it proves. Aggregates and meta operators are constants of
@@ -2212,6 +2243,53 @@ fn range_with(n: &Node, free: bool) -> OutputRange {
             range_of(a.lo * a.lo * a.lo, a.hi * a.hi * a.hi)
         }
         Cosh => range_even(k(0), f64::cosh),
+        Sinh => range_rising(k(0), f64::sinh),
+        Asinh => range_rising(k(0), f64::asinh),
+        Atanh => {
+            let a = k(0);
+            if a.lo >= 1.0 || a.hi <= -1.0 {
+                ANY_RANGE
+            } else if a.lo == a.hi {
+                range_of(a.lo.atanh(), a.lo.atanh())
+            } else {
+                let lo = if a.lo <= -1.0 { f64::NEG_INFINITY } else { atanh_bound(a.lo, next_down) };
+                let hi = if a.hi >= 1.0 {
+                    f64::INFINITY
+                } else if a.hi < 0.0 {
+                    atanh_bound(a.hi, next_up).min(0.0)
+                } else {
+                    atanh_bound(a.hi, next_up)
+                };
+                range_of(lo, hi)
+            }
+        }
+        Acosh => {
+            let a = k(0);
+            if a.hi < 1.0 {
+                ANY_RANGE
+            } else {
+                range_rising(OutputRange { lo: a.lo.max(1.0), hi: a.hi }, f64::acosh)
+            }
+        }
+        Ln => {
+            let a = k(0);
+            if a.hi <= 0.0 {
+                ANY_RANGE
+            } else {
+                range_rising(OutputRange { lo: a.lo.max(0.0), hi: a.hi }, f64::ln)
+            }
+        }
+        Sin | Cos => {
+            let a = k(0);
+            if a.lo == a.hi && a.lo.is_finite() {
+                let v = if n.op == Sin { a.lo.sin() } else { a.lo.cos() };
+                range_of(v, v)
+            } else {
+                OutputRange { lo: -1.0, hi: 1.0 }
+            }
+        }
+        // The f64 `PI` lies below pi.
+        Atan2 => OutputRange { lo: -std::f64::consts::PI.next_up(), hi: std::f64::consts::PI.next_up() },
         Sqrt => {
             let a = k(0);
             if a.hi < 0.0 {
@@ -3723,6 +3801,7 @@ mod tests {
         let c = constant;
         let inf = f64::INFINITY;
         let e = 1.0f64.exp();
+        let pi = std::f64::consts::PI.next_up();
         let cases: Vec<(Node, f64, f64, Option<bool>)> = vec![
             (c(2.0), 2.0, 2.0, Some(true)),
             (c(-1.0), -1.0, -1.0, Some(false)),
@@ -3770,6 +3849,29 @@ mod tests {
             (node(If, vec![x(), c(1.0), c(2.0)]), -inf, inf, None),
             (aggregate(AggKind::Mean, Some(0), 0.5), 0.5, 0.5, Some(true)),
             (constant(f64::NAN), -inf, inf, None),
+            (un(Sinh, x()), -inf, inf, None),
+            (un(Sinh, un(Gauss, x())), 0.0, 1.0f64.sinh().next_up(), Some(true)),
+            (un(Sinh, c(0.5)), 0.5f64.sinh(), 0.5f64.sinh(), Some(true)),
+            (un(Asinh, un(Exp, x())), 0.0, inf, Some(true)),
+            (un(Asinh, un(Neg, un(Gauss, x()))), (-1.0f64).asinh().next_down(), 0.0, Some(false)),
+            (un(Atanh, x()), -inf, inf, None),
+            (un(Atanh, un(Gauss, x())), 0.0, inf, Some(true)),
+            (un(Atanh, c(2.0)), -inf, inf, None),
+            (un(Acosh, x()), 0.0, inf, Some(true)),
+            (un(Acosh, un(Gauss, x())), 0.0, 0.0, Some(false)),
+            (un(Acosh, c(0.5)), -inf, inf, None),
+            (un(Ln, x()), -inf, inf, None),
+            (un(Ln, un(Gauss, x())), -inf, 0.0, Some(false)),
+            (un(Ln, bin(Add, c(1.0), un(Exp, x()))), 0.0, inf, Some(true)),
+            (un(Ln, un(Neg, un(Gauss, x()))), -inf, inf, None),
+            (un(Sin, x()), -1.0, 1.0, None),
+            (bin(Add, un(Sin, x()), c(2.0)), 1.0, 3.0, Some(true)),
+            (un(Sin, c(1.0)), 1.0f64.sin(), 1.0f64.sin(), Some(true)),
+            (un(Cos, x()), -1.0, 1.0, None),
+            (bin(Sub, un(Cos, x()), c(1.0)), -2.0, 0.0, Some(false)),
+            (un(Cos, c(0.0)), 1.0, 1.0, Some(true)),
+            (bin(Atan2, x(), y()), -pi, pi, None),
+            (bin(Add, bin(Atan2, x(), y()), c(4.0)), 4.0 - pi, 4.0 + pi, Some(true)),
         ];
         assert!(cases.len() >= 25);
         for (tree, lo, hi, fixed) in &cases {
@@ -3855,6 +3957,218 @@ mod tests {
             let tree = random_tree_with(&mut rng, 2, &ops, 1 + i % 5, Some(&aggs));
             let t = thresholds[i % thresholds.len()];
             let Some(fixed) = fixed_position(&tree, t) else { continue };
+            if fixed {
+                long += 1;
+            } else {
+                flat += 1;
+            }
+            for row in &rows {
+                let v = eval(&tree, row);
+                if !v.is_finite() {
+                    continue;
+                }
+                if fixed {
+                    assert!(v >= t, "long claim broken: {v} < {t} at {row:?} for {}", to_string_exact(&tree, &names));
+                } else {
+                    assert!(v <= t, "flat claim broken: {v} > {t} at {row:?} for {}", to_string_exact(&tree, &names));
+                }
+            }
+        }
+        assert!(long >= 500 && flat >= 500, "the test claims too few trees: {long} long, {flat} flat");
+    }
+
+    /// An argument tree with an end near a domain edge of `sinh`, `asinh`, `atanh`, `acosh`,
+    /// `ln`, `sin`, `cos` or `atan2`: a point, a closed interval, a half-line or the line.
+    fn random_argument(rng: &mut Mt) -> Node {
+        use Op::*;
+        let edges = [0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, 268_435_456.0, -0.448_037_633_957_535_3];
+        let end = |rng: &mut Mt| -> f64 {
+            match rng.usize_below(4) {
+                0 => *rng.pick(&edges),
+                1 => {
+                    let mut v = *rng.pick(&edges);
+                    for _ in 0..1 + rng.usize_below(4) {
+                        v = if rng.bool(0.5) { v.next_up() } else { v.next_down() };
+                    }
+                    v
+                }
+                2 => rng.range(-3.0, 3.0),
+                _ => {
+                    let m = 10f64.powf(rng.range(-300.0, 300.0));
+                    if rng.bool(0.5) { m } else { -m }
+                }
+            }
+        };
+        let p = end(rng);
+        match rng.usize_below(5) {
+            0 => constant(p),
+            1 => {
+                let q = end(rng);
+                let (lo, hi) = if p <= q { (p, q) } else { (q, p) };
+                bin(Add, constant(lo), bin(Mul, constant(hi - lo), un(Logistic, input(0))))
+            }
+            2 => bin(Add, constant(p), un(Exp, input(0))),
+            3 => bin(Sub, constant(p), un(Exp, input(0))),
+            _ => input(0),
+        }
+    }
+
+    /// Values inside `r`: each finite end and the four values after it toward the other end,
+    /// then random values over the whole range.
+    fn values_in(rng: &mut Mt, r: OutputRange) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (end, step) in [(r.lo, f64::next_up as fn(f64) -> f64), (r.hi, f64::next_down)] {
+            let mut v = end;
+            for _ in 0..5 {
+                if !(v.is_finite() && r.lo <= v && v <= r.hi) {
+                    break;
+                }
+                out.push(v);
+                v = step(v);
+            }
+        }
+        for _ in 0..8 {
+            let m = 10f64.powf(rng.range(-300.0, 300.0));
+            let v = match (r.lo.is_finite(), r.hi.is_finite()) {
+                (true, true) => r.lo + (r.hi - r.lo) * rng.next_f64(),
+                (true, false) => r.lo + m,
+                (false, true) => r.hi - m,
+                (false, false) => if rng.bool(0.5) { m } else { -m },
+            };
+            if v >= r.lo && v <= r.hi {
+                out.push(v);
+            }
+        }
+        out
+    }
+
+    /// #1640: every finite value of the operators with monotone and bounded range rules lies
+    /// inside the range the rule gives, for argument values inside the argument range: the
+    /// ends, the ulps next to them and random values. The draws include argument ends where
+    /// the f64 functions fall: `acosh` at 2^28 and `atanh` after a negative end.
+    #[test]
+    fn output_range_holds_every_value_of_the_monotone_and_bounded_operators() {
+        use Op::*;
+        let two28 = 268_435_456.0f64;
+        assert!(two28.next_down().acosh() > two28.acosh(), "f64::acosh rises at 2^28");
+        let ops = [Sinh, Asinh, Atanh, Acosh, Ln, Sin, Cos, Atan2];
+        let mut rng = Mt::new(1640);
+        let mut finite = [0usize; 8];
+        let mut bounded = [0usize; 8];
+        let mut bad: Vec<String> = Vec::new();
+        let names = ["x".to_string()];
+        let lo = -0.448_037_633_957_535_3;
+        let pinned = [(1.0, two28 - 1.0), (two28.next_down(), 1.0), (lo, -lo)];
+        for i in 0..8000usize {
+            let a = match pinned.get(i) {
+                Some(&(p, w)) => bin(Add, constant(p), bin(Mul, constant(w), un(Logistic, input(0)))),
+                None => random_argument(&mut rng),
+            };
+            let b = random_argument(&mut rng);
+            let (ra, rb) = (output_range(&a), output_range(&b));
+            let (va, vb) = (values_in(&mut rng, ra), values_in(&mut rng, rb));
+            for (k, &op) in ops.iter().enumerate() {
+                let tree = if op == Atan2 { bin(op, a.clone(), b.clone()) } else { un(op, a.clone()) };
+                let r = output_range(&tree);
+                if r.lo.is_finite() || r.hi.is_finite() {
+                    bounded[k] += 1;
+                }
+                let pairs: Vec<(f64, f64)> = if op == Atan2 {
+                    va.iter().flat_map(|&s| vb.iter().map(move |&t| (s, t))).collect()
+                } else {
+                    va.iter().map(|&s| (s, 0.0)).collect()
+                };
+                for (s, t) in pairs {
+                    let point = if op == Atan2 { bin(op, constant(s), constant(t)) } else { un(op, constant(s)) };
+                    let v = eval(&point, &[]);
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    finite[k] += 1;
+                    if !(r.lo <= v && v <= r.hi) && bad.len() < 20 {
+                        bad.push(format!(
+                            "{}: {v:e} outside [{:e}, {:e}] at argument {s:e}, {t:e}",
+                            to_string_exact(&tree, &names),
+                            r.lo,
+                            r.hi
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "values outside the range: {bad:#?}");
+        for (k, op) in ops.iter().enumerate() {
+            assert!(finite[k] >= 10_000, "{op:?}: only {} finite values", finite[k]);
+            assert!(bounded[k] >= 1000, "{op:?}: only {} ranges with a finite end", bounded[k]);
+        }
+    }
+
+    /// #1640: the lower end of `atanh` over a negative argument range holds the neighbouring
+    /// arguments where `f64::atanh` falls below its value at the end.
+    #[test]
+    fn atanh_range_holds_the_neighbours_of_a_negative_end() {
+        use Op::*;
+        let lo = -0.448_037_633_957_535_3f64;
+        let mut above = std::iter::successors(Some(lo.next_up()), |v| Some(v.next_up())).take(16);
+        assert!(above.any(|v| v.atanh() < lo.atanh()), "f64::atanh rises after {lo:e}");
+        let tree = un(Atanh, bin(Mul, constant(-lo), bin(Sub, un(Gauss, input(0)), constant(1.0))));
+        let r = output_range(&tree);
+        assert_eq!(output_range(&tree.kids[0]), OutputRange { lo, hi: 0.0 });
+        let mut v = lo;
+        for _ in 0..64 {
+            assert!(r.lo <= v.atanh(), "atanh({v:e}) = {:e} below {:e}", v.atanh(), r.lo);
+            v = v.next_up();
+        }
+        assert!(r.lo > lo.atanh() - 1e-15 && r.hi == 0.0, "{r:?}");
+    }
+
+    /// #1640: `f64::atanh` is `0.5 * ln_1p(2v / (1 - v))`, the formula the bound for a
+    /// negative argument end follows.
+    #[test]
+    fn atanh_is_the_ln_1p_formula() {
+        let mut rng = Mt::new(1640);
+        for _ in 0..100_000 {
+            let v = rng.range(-1.0, 1.0);
+            let w = 10f64.powf(rng.range(-300.0, 0.0)) * if rng.bool(0.5) { 1.0 } else { -1.0 };
+            for v in [v, w] {
+                assert_eq!(v.atanh().to_bits(), (0.5 * ((2.0 * v) / (1.0 - v)).ln_1p()).to_bits(), "{v:e}");
+            }
+        }
+    }
+
+    /// #1640: the property check of `fixed_position` over random trees of the operators with
+    /// monotone and bounded range rules: where the test claims a position, every finite value on
+    /// rows that include zero, tiny and huge magnitudes agrees with it.
+    #[test]
+    fn fixed_position_property_check_with_the_monotone_and_bounded_operators() {
+        use Op::*;
+        let ranged = [Sinh, Asinh, Atanh, Acosh, Ln, Sin, Cos, Atan2];
+        let ops = [
+            Add, Sub, Mul, Div, Neg, Abs, Square, Exp, Gauss, Sqrt, Sinh, Asinh, Atanh, Acosh, Ln, Sin, Cos, Atan2,
+        ];
+        fn has(n: &Node, ops: &[Op]) -> bool {
+            ops.contains(&n.op) || n.kids.iter().any(|k| has(k, ops))
+        }
+        let mut rng = Mt::new(1640);
+        let mut rows: Vec<[f64; 2]> = (0..16).map(|_| [rng.range(-3.0, 3.0), rng.range(-3.0, 3.0)]).collect();
+        let extreme = [
+            0.0, 1e-300, -1e-300, 1e-12, -1e-12, 0.5, -0.5, 1.0, -1.0, 2.0, 1e3, -1e3, 700.0, 1e150, -1e150, f64::MAX,
+        ];
+        for a in extreme {
+            for b in extreme {
+                rows.push([a, b]);
+            }
+        }
+        let names = ["x".to_string(), "y".to_string()];
+        let thresholds = [0.0, 1e-30, 0.5, -0.5, 1.0];
+        let (mut long, mut flat) = (0usize, 0usize);
+        for i in 0..100_000usize {
+            let tree = random_tree_with(&mut rng, 2, &ops, 1 + i % 5, None);
+            let t = thresholds[i % thresholds.len()];
+            let Some(fixed) = fixed_position(&tree, t) else { continue };
+            if !has(&tree, &ranged) {
+                continue;
+            }
             if fixed {
                 long += 1;
             } else {
