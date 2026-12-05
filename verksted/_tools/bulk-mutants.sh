@@ -8,13 +8,19 @@
 #   scan <dir> <count> <jobs> <seed>...   write the reference files and one run per mutant and seed,
 #                                     print `id seed model first_row` (first_row is `-` when identical)
 #   table <results> <size>...         per mutant the fraction of seeds that catch it at each size
+#   summary <results> <eq> <size>...  per size the mutants caught in every seed, the mean detection and the seeds that catch every
+#                                     mutant; per model the smallest listed size that catches all of its mutants
+#   validate <dir> <count> <jobs> <seed>...   replay the mutated files with the unmutated Lean checker (needs lean-build); prints
+#                                     `id seed mismatches`
 #   lean-build <dir>                  one checker binary per Lean mutant (needs a built formal/core)
 #   lean-scan <dir> <rows> <seed>...  `id seed model first_row` of every Lean mutant on the reference files and the golden files
 #   time <bin> <checker> <work> <reps> <seed> <count>...   wall and CPU time of the bulk write and the replay
 #   time-table <timing>               medians of the lines of `time`
 # A schema build holds every Rust mutant behind `crate::mutant::on(K)`, selected by RCSR_MUT=K. The files of
 # one seed are prefixes of each other as the count grows, so the first differing row of a run at the largest
-# count says which smaller counts catch the mutant. The unmutated Lean checker accepts the original Rust
+# count says which smaller counts catch the mutant, except when the mutant makes the generator fail: the run prints
+# `id seed - FAILED`, and `table` and `summary` count it as caught at row 0 only for a seed with no numbered row of that id
+# (a first failing row found by bisecting the count). The unmutated Lean checker accepts the original Rust
 # output, so a mutant is caught exactly when its file differs from the reference file.
 # RCSR_ONLY=<regex> limits `scan` to the matching mutant ids. Needs a built <dir>/tree (see `prepare`) for `scan`.
 # Exit: 0 done; 1 a mutant does not apply or a run failed; 2 usage.
@@ -27,6 +33,7 @@ import RcsrCore.F64
 import RcsrCore.ErrorOrder
 import RcsrCore.TradingGpu.Band
 import RcsrCore.FlatBound.Rows
+import RcsrCore.FlatBound.Classify
 import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.Intervals
 import RcsrCore.Lockbox
@@ -166,10 +173,11 @@ cmd_scan() {
 cmd_table() {
   local res=${1:?usage: table <results> <size>...}
   shift
-  awk -v sizes="$*" '
+  awk -v sizes="$*" -v golden="${RCSR_GOLDEN_SEED:-1592590337}" '
     BEGIN { ns = split(sizes, S, " ") }
-    $3 == "FAILED" { next }
-    $4 == "FAILED" { $3 = "generator"; $4 = 0 }
+    $3 == "FAILED" || $4 == "NOBUILD" { next }
+    $2 == "golden" || $2 == golden { next }
+    $4 == "FAILED" { seen[$1] = 1; seeds[$2] = 1; failed[$1 SUBSEP $2] = 1; next }
     {
       key = $1 SUBSEP $2
       seen[$1] = 1; seeds[$2] = 1
@@ -177,13 +185,14 @@ cmd_table() {
       if (!(key in first)) first[key] = "-"
     }
     END {
+      for (k in failed) if (!(k in first)) first[k] = 0
       nseeds = 0; for (s in seeds) nseeds++
       printf "mutant"; for (i = 1; i <= ns; i++) printf "\t%s", S[i]; printf "\n"
       for (id in seen) {
         printf "%s", id
         for (i = 1; i <= ns; i++) {
           c = 0
-          for (s in seeds) { f = first[id SUBSEP s]; if (f != "-" && f + 0 < S[i] + 0) c++ }
+          for (s in seeds) { k = id SUBSEP s; if ((k in first) && first[k] != "-" && first[k] + 0 < S[i] + 0) c++ }
           printf "\t%.2f", c / nseeds
         }
         printf "\n"
@@ -347,7 +356,8 @@ cmd_validate() {
 # which every non-equivalent mutant of the model is caught in every seed. `<results>` holds the `id seed model
 # first_row` lines of `scan` and `lean-scan` (seed `golden` and the golden seed are left out of the fractions);
 # `<eq>` holds `id reason` lines of the equivalent mutants. A generator failure (`id seed - FAILED`) counts as a
-# catch at row 0.
+# catch at row 0 only when the results hold no numbered row for that id and seed; a missing id and seed pair counts
+# as not caught.
 cmd_summary() {
   local res=${1:?usage: summary <results> <eq> <size>...} eq=${2:?}
   shift 2
@@ -359,15 +369,16 @@ cmd_summary() {
       while ((getline l < eqf) > 0) { split(l, a, " "); if (a[1] != "" && a[1] !~ /^#/) eq[a[1]] = 1 }
       while ((getline l < primf) > 0) { split(l, a, " "); prim[a[1]] = a[2] }
     }
-    $4 == "FAILED" { $3 = "generator"; $4 = 0 }
-    $3 == "-" { next }
+    $4 == "NOBUILD" { next }
     $2 == "golden" || $2 == golden { next }
+    $4 == "FAILED" { seen[$1] = 1; seeds[$2] = 1; failed[$1 SUBSEP $2] = 1; next }
     {
       key = $1 SUBSEP $2; seen[$1] = 1; seeds[$2] = 1
       if ($4 != "-" && (!(key in first) || first[key] == "-" || $4 + 0 < first[key] + 0)) first[key] = $4
       if (!(key in first)) first[key] = "-"
     }
     END {
+      for (k in failed) if (!(k in first)) first[k] = 0
       for (s in seeds) nseeds++
       printf "size\tcaught_in_all_seeds\tof\tmean_detection\tseeds_with_full_catch\n"
       for (i = 1; i <= ns; i++) {
@@ -375,7 +386,7 @@ cmd_summary() {
         for (id in seen) {
           if (id in eq) continue
           tot++; c = 0
-          for (s in seeds) { f = first[id SUBSEP s]; if (f != "-" && f + 0 < n + 0) c++; else bad[s] = 1 }
+          for (s in seeds) { k = id SUBSEP s; if ((k in first) && first[k] != "-" && first[k] + 0 < n + 0) c++; else bad[s] = 1 }
           sum += c / nseeds; if (c == nseeds) all++
         }
         full = 0; for (s in seeds) if (!(s in bad)) full++
@@ -385,7 +396,7 @@ cmd_summary() {
       for (id in seen) {
         if (id in eq) continue
         m = prim[id]; worst = 0
-        for (s in seeds) { f = first[id SUBSEP s]; if (f == "-") { worst = -1; break } if (f + 1 > worst) worst = f + 1 }
+        for (s in seeds) { k = id SUBSEP s; if (!(k in first) || first[k] == "-") { worst = -1; break } if (first[k] + 1 > worst) worst = first[k] + 1 }
         if (worst < 0) need[m] = -1; else if (need[m] != -1 && worst > need[m]) need[m] = worst
         seen_model[m] = 1
       }

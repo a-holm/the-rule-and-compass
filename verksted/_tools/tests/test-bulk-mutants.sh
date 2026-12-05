@@ -2,7 +2,8 @@
 # Usage: test-bulk-mutants.sh
 # Hermetic test of bulk-mutants.sh with a fake source tree and a fake vector generator: the schema text, the
 # refusal of a wrong occurrence count, the identical files of one seed, the first differing row of a seeded
-# mutant and the detection fractions of `table`.
+# mutant, the detection fractions of `table` and `summary`, and the rule for a generator failure (`FAILED`), a missing
+# id and seed pair, the golden seed and a `NOBUILD` line.
 # Writes: a temp dir that it removes.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -66,7 +67,7 @@ RCSR_MODELS=ma,mb "$FAKE" --bulk "$T/g2" --count 60 --seed 7
 RCSR_MODELS=ma,mb "$FAKE" --bulk "$T/g3" --count 60 --seed 8
 check same-seed "$(cmp "$T/g1/ma.vec" "$T/g2/ma.vec" && echo same)" "same"
 check other-seed "$(cmp -s "$T/g1/ma.vec" "$T/g3/ma.vec" && echo same || echo differ)" "differ"
-RCSR_CPUS=0 bash "$BM" scan "$D" 100 1 3 5 > "$T/results" 2> "$T/err"; rc=$?
+RCSR_CPUS=2 bash "$BM" scan "$D" 100 1 3 5 > "$T/results" 2> "$T/err"; rc=$?
 check scan-rc "$rc" "0"
 check scan-rows "$(sort "$T/results" | tr '\n' ';')" "m1 3 ma 40;m1 5 ma 40;m2 3 mb 5;m2 5 mb 5;"
 check scan-cleanup "$(find "$D" -maxdepth 1 -name 'run.*' | wc -l)" "0"
@@ -77,5 +78,11 @@ check table-edge "$(tr '\t' ' ' < "$T/table" | tr '\n' ';')" "mutant 5 6;m1 0.00
 printf 'm3 7 mx -\nm3 7 my 9\nm3 8 mx 2\nm3 8 my -\n' > "$T/results3"
 bash "$BM" table "$T/results3" 3 10 > "$T/table"
 check table-minimum "$(tr '\t' ' ' < "$T/table" | tr '\n' ';')" "mutant 3 10;m3 0.50 1.00;"
+printf 'f1 1 - FAILED\nf1 2 - FAILED\nf2 1 - FAILED\nf2 2 - FAILED\nf2 1 mo 30\nf2 2 mo 60\ng1 1 ma 5\ng1 golden ma 3\ng1 1592590337 ma 3\nlx - - NOBUILD\n' > "$T/results4"
+bash "$BM" table "$T/results4" 5 41 100 > "$T/table"
+check table-failed "$(tr '\t' ' ' < "$T/table" | tr '\n' ';')" "mutant 5 41 100;f1 1.00 1.00 1.00;f2 0.00 0.50 1.00;g1 0.00 0.50 0.50;"
+: > "$T/none.eq"
+bash "$BM" summary "$T/results4" "$T/none.eq" 5 41 100 2> /dev/null | head -4 | tr '\t' ' ' | tr '\n' ';' > "$T/summary"
+check summary-failed "$(cat "$T/summary")" "size caught_in_all_seeds of mean_detection seeds_with_full_catch;5 1 3 0.3333 0/2;41 1 3 0.6667 1/2;100 2 3 0.8333 1/2;"
 if [ "$fails" -ne 0 ]; then echo "test-bulk-mutants: $fails failures"; exit 1; fi
 echo "test-bulk-mutants: ok"
