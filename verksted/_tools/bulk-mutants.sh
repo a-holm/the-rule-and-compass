@@ -168,7 +168,8 @@ cmd_table() {
   shift
   awk -v sizes="$*" '
     BEGIN { ns = split(sizes, S, " ") }
-    $3 == "FAILED" || $4 == "FAILED" { next }
+    $3 == "FAILED" { next }
+    $4 == "FAILED" { $3 = "generator"; $4 = 0 }
     {
       key = $1 SUBSEP $2
       seen[$1] = 1; seeds[$2] = 1
@@ -345,7 +346,8 @@ cmd_validate() {
 # mutant is caught. Per model (the first model of a mutant is its primary model): the smallest listed size at
 # which every non-equivalent mutant of the model is caught in every seed. `<results>` holds the `id seed model
 # first_row` lines of `scan` and `lean-scan` (seed `golden` and the golden seed are left out of the fractions);
-# `<eq>` holds `id reason` lines of the equivalent mutants.
+# `<eq>` holds `id reason` lines of the equivalent mutants. A generator failure (`id seed - FAILED`) counts as a
+# catch at row 0.
 cmd_summary() {
   local res=${1:?usage: summary <results> <eq> <size>...} eq=${2:?}
   shift 2
@@ -357,7 +359,8 @@ cmd_summary() {
       while ((getline l < eqf) > 0) { split(l, a, " "); if (a[1] != "" && a[1] !~ /^#/) eq[a[1]] = 1 }
       while ((getline l < primf) > 0) { split(l, a, " "); prim[a[1]] = a[2] }
     }
-    $4 == "FAILED" || $3 == "-" { next }
+    $4 == "FAILED" { $3 = "generator"; $4 = 0 }
+    $3 == "-" { next }
     $2 == "golden" || $2 == golden { next }
     {
       key = $1 SUBSEP $2; seen[$1] = 1; seeds[$2] = 1

@@ -6,7 +6,7 @@
 #   old, new    one-line expressions of the same type; a Rust mutant is built as
 #               `(if crate::mutant::on(K) { new } else { old })`, so one build holds every Rust mutant
 # Mutants of one file may share the exact same old text; their spans never overlap otherwise.
-# Equivalent mutants carry the tag `eq:` in the last field of bulk-mutants.eq (reason per id).
+# Equivalent mutants are the ids of bulk-mutants.eq (one `id reason` line each).
 #
 # error_order.rs: cmp_error
 ce-01 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/2 @@ v.is_nan() @@ (v.is_nan() && v.is_sign_positive())
