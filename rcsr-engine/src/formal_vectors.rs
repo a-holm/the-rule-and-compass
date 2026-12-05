@@ -714,7 +714,7 @@ fn book_lines(model: &str, want: usize, large: bool, seed: u64) -> Vec<String> {
                 book_line(&book, book.band(), true, &pred, &book.block_totals(&pred))
             }
             _ => {
-                // `band_pass` takes its band as an argument: half the cases use another band than the book's.
+                // `band_pass` takes its band as an argument: half the cases draw it from three values, one of which can be the book's.
                 let band = if rng.next() % 2 == 0 { pair.0 } else { [0.0, 1e-3, 0.125][rng.below(3)] };
                 let per_block = rng.next() % 2 == 0;
                 let pred = fixture_pred(rng, &book, band, nonfinite);

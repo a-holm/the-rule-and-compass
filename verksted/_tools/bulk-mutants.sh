@@ -36,6 +36,7 @@ import RcsrCore.TradingGpu.Band
 import RcsrCore.FlatBound.Rows
 import RcsrCore.FlatBound.Settle
 import RcsrCore.FlatBound.Classify
+import RcsrCore.Trading.Book
 import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.Intervals
 import RcsrCore.Lockbox
