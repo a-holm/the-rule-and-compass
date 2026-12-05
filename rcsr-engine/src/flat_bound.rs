@@ -362,7 +362,6 @@ fn walk(n: &Node, cols: &ColumnPieces) -> Option<Vec<Iv>> {
         Op::Neg => map1(&kid(0)?, neg),
         Op::Abs => map1(&kid(0)?, abs),
         Op::Square => map1(&kid(0)?, square),
-        Op::Cube => map1(&kid(0)?, square),
         Op::Exp => map1(&kid(0)?, exp_guarded),
         Op::Tanh => map1(&kid(0)?, tanh),
         Op::Logistic => map1(&kid(0)?, logistic),

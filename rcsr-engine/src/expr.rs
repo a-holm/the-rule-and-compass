@@ -2211,6 +2211,7 @@ fn range_with(n: &Node, free: bool) -> OutputRange {
             let a = k(0);
             range_of(a.lo * a.lo * a.lo, a.hi * a.hi * a.hi)
         }
+        Cosh => range_even(k(0), f64::cosh),
         Sqrt => {
             let a = k(0);
             if a.hi < 0.0 {
@@ -2549,6 +2550,12 @@ fn analyze(n: &Node, bounds: Option<&[(f64, f64)]>, env: Option<&[Domain]>) -> I
         }
         Sin | Cos => round_info(analyze(&n.kids[0], bounds, env), -1.0, 1.0),
         Tan => Info::unknown(),
+        Sinh => match analyze(&n.kids[0], bounds, env).bounds() {
+            Some((lo, hi)) if lo.abs() <= 700.0 && hi.abs() <= 700.0 => {
+                Info::fin(next_down(lo.sinh()), next_up(hi.sinh())).unwrap_or_else(Info::unknown)
+            }
+            _ => Info::unknown(),
+        },
         Cosh => match analyze(&n.kids[0], bounds, env).bounds() {
             Some((lo, hi)) if lo.abs() <= 700.0 && hi.abs() <= 700.0 => {
                 let (a, b) = (lo.cosh(), hi.cosh());

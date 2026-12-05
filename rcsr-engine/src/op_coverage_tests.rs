@@ -39,7 +39,7 @@ struct Row {
 const MATRIX: [Row; Op::COUNT] = [
     Row { op: Op::Const, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Input, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: R, units: H },
-    Row { op: Op::Neg, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: R },
+    Row { op: Op::Neg, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Exp, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Ln, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
     Row { op: Op::Abs, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },

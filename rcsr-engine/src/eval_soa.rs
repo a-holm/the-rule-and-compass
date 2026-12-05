@@ -260,7 +260,6 @@ fn instr_for(op: Op) -> Option<Instr> {
         Div => Instr::Div,
         Pow => Instr::Pow,
         Min => Instr::Min,
-        Mod => Instr::Min,
         Max => Instr::Max,
         If => Instr::If,
         _ => return None,
