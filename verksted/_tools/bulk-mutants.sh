@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bulk-mutants.sh <command> ...
-# Writes: <dir> only (the scratch directory of the command).
+# Writes: the directory argument of the command (`<dir>`, the `<tree>` of apply, the `<work>` of time) and a temp file of summary that it removes.
 #   list                              print the mutants and the count per model
 #   apply <tree>                      turn the Rust mutants of the list into schemas inside <tree>
 #   prepare <dir>                     copy HEAD engine crate to <dir>/tree and turn every Rust mutant of
@@ -16,14 +16,14 @@
 #   lean-scan <dir> <rows> <seed>...  `id seed model first_row` of every Lean mutant on the reference files and the golden files
 #   time <bin> <checker> <work> <reps> <seed> <count>...   wall and CPU time of the bulk write and the replay
 #   time-table <timing>               medians of the lines of `time`
-# A schema build holds every Rust mutant behind `crate::mutant::on(K)`, selected by RCSR_MUT=K. The files of
-# one seed are prefixes of each other as the count grows, so the first differing row of a run at the largest
+# A schema build holds every Rust mutant behind `crate::mutant::on(K)`, selected by RCSR_MUT=K. The rows of a seed at
+# one count are the first rows of its file at every larger count (docs, Choice of the bulk vector count), so the first differing row of a run at the largest
 # count says which smaller counts catch the mutant, except when the mutant makes the generator fail: the run prints
-# `id seed - FAILED`, and `table` and `summary` count it as caught at row 0 only for a seed with no numbered row of that id
+# `id seed - FAILED`, and `table` and `summary` count it as caught at row 0 only for a seed with no other line for that id
 # (a first failing row found by bisecting the count). The unmutated Lean checker accepts the original Rust
 # output, so a mutant is caught exactly when its file differs from the reference file.
 # RCSR_ONLY=<regex> limits `scan` to the matching mutant ids. Needs a built <dir>/tree (see `prepare`) for `scan`.
-# Exit: 0 done; 1 a mutant does not apply or a run failed; 2 usage.
+# Exit: 0 done; 1 apply or prepare fails (for example a Rust mutant does not apply), a run of scan fails or the base Lean build fails; 2 usage or a missing input (no checkout, no built schema binary, no built formal/core). validate prints FAILED for a failed run, time for a failed replay, and lean-build names a Lean mutant that does not apply or does not build; these three go on.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LIST=${RCSR_MUTANT_LIST:-$HERE/bulk-mutants.list}
@@ -33,6 +33,7 @@ import RcsrCore.F64
 import RcsrCore.ErrorOrder
 import RcsrCore.TradingGpu.Band
 import RcsrCore.FlatBound.Rows
+import RcsrCore.FlatBound.Settle
 import RcsrCore.FlatBound.Classify
 import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.Intervals
@@ -167,7 +168,7 @@ cmd_scan() {
   while IFS=$'\t' read -r k id models; do
     [[ -n ${RCSR_ONLY:-} && ! $id =~ $RCSR_ONLY ]] && continue
     for s in "${seeds[@]}"; do printf '%s\0%s\0%s\0%s\0%s\0%s\0' "$dir" "$count" "$k" "$id" "$models" "$s"; done
-  done < "$dir/ids.tsv" | xargs -0 -n 6 -P "$jobs" bash -c 'scan_one "$@"' _
+  done < "$dir/ids.tsv" | xargs -0 -n 6 -P "$jobs" bash -c 'scan_one "$@"' _ || exit 1
 }
 
 cmd_table() {
@@ -356,7 +357,7 @@ cmd_validate() {
 # which every non-equivalent mutant of the model is caught in every seed. `<results>` holds the `id seed model
 # first_row` lines of `scan` and `lean-scan` (seed `golden` and the golden seed are left out of the fractions);
 # `<eq>` holds `id reason` lines of the equivalent mutants. A generator failure (`id seed - FAILED`) counts as a
-# catch at row 0 only when the results hold no numbered row for that id and seed; a missing id and seed pair counts
+# catch at row 0 only when the results hold no other line for that id and seed; a missing id and seed pair counts
 # as not caught.
 cmd_summary() {
   local res=${1:?usage: summary <results> <eq> <size>...} eq=${2:?}

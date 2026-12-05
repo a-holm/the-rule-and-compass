@@ -1,6 +1,6 @@
-# Single-point behaviour mutants of the functions that the 18 vector models call.
+# Single-point behaviour mutants of the functions that the 18 measured vector models call.
 # Format: id @@ models @@ file @@ occurrence @@ old @@ new
-#   models      comma list of the vector models whose files the mutant can change
+#   models      comma list of the vector models the mutant is measured on: `scan` writes and compares their files, `lean-scan` replays them
 #   file        path from the repository root; .rs files are mutated as schemas, .lean files as text
 #   occurrence  k/n: the k-th of the n occurrences of the old text (n is checked)
 #   old, new    one-line expressions of the same type; a Rust mutant is built as

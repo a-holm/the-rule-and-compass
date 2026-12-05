@@ -3,7 +3,7 @@
 # Hermetic test of bulk-mutants.sh with a fake source tree and a fake vector generator: the schema text, the
 # refusal of a wrong occurrence count, the identical files of one seed, the first differing row of a seeded
 # mutant, the detection fractions of `table` and `summary`, and the rule for a generator failure (`FAILED`), a missing
-# id and seed pair, the golden seed and a `NOBUILD` line.
+# id and seed pair, the golden seed, a `NOBUILD` line and the exit code 1 of a failed `scan` run.
 # Writes: a temp dir that it removes.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -52,6 +52,7 @@ for m in ${models//,/ }; do
     for ((i = 0; i < count; i++)); do
       v=$((seed * i % 9973))
       [ "${RCSR_MUT:-0}" = 1 ] && [ "$m" = ma ] && [ "$i" = 40 ] && v=-1
+      [ "${RCSR_MUT:-0}" = 3 ] && exit 101
       [ "${RCSR_MUT:-0}" = 2 ] && [ "$m" = mb ] && [ "$i" = 5 ] && v=-1
       echo "$v"
     done
@@ -71,6 +72,10 @@ RCSR_CPUS=2 bash "$BM" scan "$D" 100 1 3 5 > "$T/results" 2> "$T/err"; rc=$?
 check scan-rc "$rc" "0"
 check scan-rows "$(sort "$T/results" | tr '\n' ';')" "m1 3 ma 40;m1 5 ma 40;m2 3 mb 5;m2 5 mb 5;"
 check scan-cleanup "$(find "$D" -maxdepth 1 -name 'run.*' | wc -l)" "0"
+printf '3\tm3\tma\n' >> "$D/ids.tsv"
+RCSR_ONLY='^m3$' RCSR_CPUS=2 bash "$BM" scan "$D" 100 1 3 > "$T/rfail" 2> "$T/err"; rc=$?
+check scan-failed-rc "$rc" "1"
+check scan-failed-row "$(cat "$T/rfail")" "m3 3 - FAILED"
 bash "$BM" table "$T/results" 5 41 100 > "$T/table"
 check table "$(tr '\t' ' ' < "$T/table" | tr '\n' ';')" "mutant 5 41 100;m1 0.00 1.00 1.00;m2 0.00 1.00 1.00;"
 bash "$BM" table "$T/results" 5 6 > "$T/table"
