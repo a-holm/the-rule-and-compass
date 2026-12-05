@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: test-verify-merged.sh
 # Hermetic test of verify-merged.sh: a fixture origin with a base and a PR branch, a fake gh, a stub rc-run.sh in a copy of the tools.
-# Cases: clean merge and the lint arguments of one rc-run job, a conflict before any job, --tip without a merge, --build, --goldens, --walk,
+# Cases: clean merge and the lint arguments of one rc-run job, the merged.stamp (written without --tip, untouched by --tip, removed by a conflict), a conflict before any job, --tip without a merge, --build, --goldens, --walk,
 # reuse, --done and the worktree count, a path outside the worktrees folder, red and empty runs, exit codes passed through, usage.
 # Writes: a temp dir that it removes.
 set -uo pipefail
@@ -100,6 +100,11 @@ check merge-count "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$((n
 check merge-log-line "$(grep -c "^log: $T/gates/verifier7-merged.log$" <<<"$out")" 1
 check merge-summary-block "$(grep -c '^verdict: ok$' <<<"$out")" 1
 check merge-no-goldens-arg "$(grep -c -- '--test pinned' "$T/rc-calls")" 0
+stamp=$T/local/verifier/7/merged.stamp
+check stamp_written_base "$(sed -n "s/^base=//p" "$stamp")" "$(git -C "$T/clone" rev-parse origin/main)"
+check stamp_written_head "$(sed -n "s/^head=//p" "$stamp")" "$head"
+check stamp_written_tree "$(sed -n "s/^tree=//p" "$stamp")" "$(git -C "$WTP" write-tree)"
+check stamp_line_count "$(wc -l < "$stamp" | tr -d ' ')" 3
 
 # reuse: a second run aborts the merge in progress and merges again
 : > "$T/rc-calls"
@@ -163,6 +168,8 @@ check done-without-out-removed "$([ -e "$WTP" ] && echo yes || echo no)" no
 
 # --tip: the base tip without a merge
 : > "$T/rc-calls"
+printf "stale\n" > "$T/local/verifier/7/merged.stamp"
+stamp_md5=$(md5sum < "$T/local/verifier/7/merged.stamp")
 out=$(run 7 --tip --lints --build); rc=$?
 check tip-rc "$rc" 0
 check tip-one-job "$(calls)" 1
@@ -171,6 +178,7 @@ check tip-no-merge "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null
 check tip-no-pr-file "$([ -e "$WTP/feat.txt" ] && echo yes || echo no)" "no"
 check tip-clean "$(git -C "$WTP" status --porcelain)" ""
 check tip-log "$(grep -c "^log: $T/gates/verifier7-tip.log$" <<<"$out")" 1
+check stamp_not_on_tip "$(cat "$T/local/verifier/7/merged.stamp" 2> /dev/null | md5sum)" "$stamp_md5"
 # reuse after a merge run: --tip drops the merge in progress
 run 7 --lints > /dev/null
 run 7 --tip --build > /dev/null
@@ -184,6 +192,7 @@ check conflict-rc "$rc" 1
 check conflict-file "$(grep -c '^conflict: shared.txt$' <<<"$out")" 1
 check conflict-no-job "$(calls)" 0
 check conflict-aborted "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null && echo yes || echo no)" "no"
+check stamp_removed_on_conflict "$([ -e "$T/local/verifier/7/merged.stamp" ] && echo yes || echo no)" no
 run 7 --done > /dev/null
 
 # a job that ends red or empty is exit 1; slot give-up (75) and a duplicate job (3) pass through

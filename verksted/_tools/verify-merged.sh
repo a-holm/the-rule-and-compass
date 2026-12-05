@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: verify-merged.sh <PR> [--tip] [--lints] [--build] [--goldens] [--walk] [--worktree <path>]
 #        verify-merged.sh <PR> --done [--out <dir>] [--worktree <path>]
-# Writes: the worktree, the job log.
+# Writes: the worktree, the job log, and without --tip the stamp $VLOCAL/verifier/<PR>/merged.stamp (lines base=, head=, tree= of the merge in the worktree; removed first, so a conflict leaves none; read by merge-guard.sh).
 # Merged-tree checks of the verifier (rules 56 and 68, routine 08_close/stages/01_verifier). The worktree $WT/verifier-<PR> is created, or
 # reused, detached at origin/$BASE. Without --tip the PR head is merged into it with `git merge --no-ff --no-commit` (a conflict prints
 # `conflict: <file>` per file, aborts the merge and exits 1 before any build). With --tip the worktree stays at the base tip, for the check after the merge.
@@ -89,6 +89,7 @@ else
 fi
 
 if [ "$tip" -eq 0 ]; then
+  rm -f "$VLOCAL/verifier/$pr/merged.stamp"
   head=$(cd "$RCSR_ROOT" && gh pr view "$pr" --json headRefOid -q .headRefOid) || fail "gh pr view $pr failed"
   git -C "$w" cat-file -e "$head^{commit}" 2> /dev/null || git -C "$RCSR_ROOT" fetch -q origin "pull/$pr/head" || fail "cannot fetch the head of pull request $pr"
   if ! merge_out=$(git -C "$w" merge --no-ff --no-commit "$head" 2>&1); then
@@ -101,6 +102,12 @@ if [ "$tip" -eq 0 ]; then
     git -C "$w" merge --abort 2> /dev/null
     exit 1
   fi
+  mkdir -p "$VLOCAL/verifier/$pr" || fail "cannot create $VLOCAL/verifier/$pr"
+  {
+    echo "base=$(git -C "$w" rev-parse HEAD)"
+    echo "head=$head"
+    echo "tree=$(git -C "$w" write-tree)"
+  } > "$VLOCAL/verifier/$pr/merged.stamp" || fail "cannot write the stamp"
 fi
 
 crate=$(crate_dir "$w") || fail "no single engine crate under $w"
