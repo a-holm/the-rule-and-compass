@@ -312,22 +312,25 @@ fn law_fields_have_tests() {
     }
 }
 
-/// `rcsr-formal-vectors --bulk` is a pure function of the seed, and a file of `n` vectors is the
-/// start of the file of `2n` vectors from the same seed (`docs/formal-verification.md`, Choice of
-/// the bulk vector count).
+/// `rcsr-formal-vectors --bulk` is a pure function of the seed, and the vector lines of the file at
+/// count `n` are the first vector lines of the file at count `2n` from the same seed; `settle_slot`
+/// keeps both counts below `BULK_MIN` (`docs/formal-verification.md`, Choice of the bulk vector count).
 #[test]
 fn bulk_vectors_are_deterministic_and_prefix_stable() {
     for model in formal_vectors::MODELS {
-        let n = formal_vectors::directed_len(model).expect("directed set") + 300;
+        let scale = if *model == "settle_slot" { formal_vectors::LIST_SCALE } else { 1 };
+        let n = (formal_vectors::directed_len(model).expect("directed set") + 300) * scale;
         let rows = |count: usize, seed: u64| -> Vec<String> {
             let text = formal_vectors::vectors(model, count, seed).expect("count covers the directed set");
             let mut lines: Vec<String> = text.lines().skip(1).map(str::to_string).collect();
-            assert_eq!(lines.pop().expect("end line"), format!("end {count}"), "{model}");
+            let want = formal_vectors::lines_for(model, count).expect("known model");
+            assert_eq!(lines.pop().expect("end line"), format!("end {want}"), "{model}");
             lines
         };
+        let k = formal_vectors::lines_for(model, n).expect("known model");
         let a = rows(n, 7);
         assert_eq!(a, rows(n, 7), "{model}: the same seed gives the same file");
         assert_ne!(a, rows(n, 8), "{model}: another seed gives another file");
-        assert_eq!(a, rows(2 * n, 7)[..n], "{model}: the file of n vectors is a prefix of the file of 2n");
+        assert_eq!(a, rows(2 * n, 7)[..k], "{model}: the lines at count n are the first lines at count 2n");
     }
 }
