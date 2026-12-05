@@ -171,13 +171,61 @@ Split models. The 12 models of `intervals.rs`, `lockbox.rs` and the interval lay
 ```sh
 cd rcsr-engine
 cargo run --release --bin rcsr-formal-vectors -- --golden ../formal/vectors/golden
-cargo run --release --bin rcsr-formal-vectors -- --bulk "$T" --count 100000 --seed 7
+cargo run --release --bin rcsr-formal-vectors -- --bulk "$T" --count 400000 --seed 7
 cd ../formal/core
 lake build --wfail
 .lake/build/bin/rcsr_model_check ../vectors/golden/cmp_error.vec "$T/cmp_error.vec"
 ```
 
 `rcsr-formal-vectors` exit codes: 0 written, 1 a file could not be written, 2 usage or a count below the directed set. `rcsr_model_check` prints `<model>: <n> vectors, <m> mismatches` per file and the first 5 mismatching lines on stderr. Exit 0 when every file parses, has the signature of its model, has the right `end` count and every line is reproduced; 1 otherwise; 2 without arguments.
+
+### Choice of the bulk vector count
+
+The gate writes 400,000 bulk vectors per model (6,250 lines for `settle_slot`, a list model of P3). The count is the smallest timed size at which every non-equivalent mutant below is caught in all 10 seeds of the table. In a 50-seed sample of 10 slow `row_rule` mutants (listed below) it catches all 10 in 47 of 50 runs, and 800,000 in 50 of 50. The Cost column below gives the price of each timed size.
+
+The measurement seeds faults into the code and counts what each size catches. It covers 18 of the 22 vector models: no mutant names `thresholds_new`, `classify`, `class_of_value` or `settle_slot`, and they are not measured. `verksted/_tools/bulk-mutants.list` holds 181 single-point behaviour mutants: 153 of the Rust functions that the 18 measured models call and 28 of the Lean models and the replay (`Rules.lean`, `Check.lean`, `F64.lean`); 16 of the 181 are equivalent (no input changes the output, reason per mutant in `verksted/_tools/bulk-mutants.eq`), which leaves 165. Rust mutants run as schemas: one build holds all of them behind `RCSR_MUT`. The rows of a seed at count `n` are the first rows of the file at every larger count (for `settle_slot` only when both counts are below 50,000 or both at or above it: from 50,000 on, the large slots follow the directed lines), so one run at the largest count gives the first differing row of every mutant that changes the output and answers every smaller count. One mutant, `rr-27`, makes the generator fail (`row_rule` returns a NaN endpoint and the generator asserts): its run prints `FAILED` in 10 of 10 seeds and has no first differing row. The table uses the first failing row of each seed, found by a bisection of the count by hand: row 1,039 to row 22,306, counted from 0, so `rr-27` is missed at 4,096 rows in 4 seeds and at 10,000 rows in 1 seed. The rerun has no bisected rows, and `summary` counts a failure with no other line for that mutant and seed as caught at row 0: with the 10 seeds of the table the rerun below prints 141 and 146 at 4,096 and 10,000 where the table has 140 and 145, and 159 at 100,000 and 165 at 400,000 like the table.
+
+| Vectors per model | Bulk files of the 18 measured models | Cost against 100,000 | Mutants caught in all 10 seeds (of 165) | Mean detection | Seeds that catch all 165 |
+|---|---|---|---|---|---|
+| 4,096 (golden size) | | | 140 | 89.6% | 0 of 10 |
+| 10,000 | 23 MB | 0.09 | 145 | 93.0% | 0 of 10 |
+| 25,000 | 58 MB | 0.23 | 152 | 96.2% | 0 of 10 |
+| 50,000 | 116 MB | 0.50 | 157 | 97.8% | 0 of 10 |
+| 100,000 | 232 MB | 1.0 | 159 | 98.7% | 0 of 10 |
+| 200,000 | 464 MB | 2.0 | 164 | 99.94% | 9 of 10 |
+| 400,000 | 929 MB | 4.4 | 165 | 100% | 10 of 10 |
+| 1,000,000 | 2.3 GB | 13 | 165 | 100% | 10 of 10 |
+
+Cost is the median of 3 runs of the wall time of the bulk write plus the replay of the 18 measured models; `bulk-mutants.sh time` also records CPU seconds (user plus sys). Against 100,000, the cost per vector is 0.91 at 10,000, 0.94 at 25,000, 1.00 from 50,000 to 200,000, 1.09 at 400,000 and 1.28 at 1,000,000. The 10 seeds are the first 15 hex digits of 10 commits of the integration branch, the way `formal.sh` derives its seed.
+
+What the bulk step catches that the golden files do not. The 4,096-row golden size catches 127 of the 139 non-equivalent Rust mutants and 24 of the 26 non-equivalent Lean mutants. The remaining 14 are all in `row_rule`: 12 Rust mutants and 2 Lean mutants. The first differing row of the four slowest mutants (`rr-08`, `rr-64`, `rr-65` and `rr-66`, each drops one side of the NaN condition of `add` or `sub`) has a mean of about 100,000 rows over 50 seeds. In those 200 runs a size of 100,000 misses the fault in 81 (40.5 percent) and 400,000 in 3 (1.5 percent). The 50 seeds are the 10 seeds of the table and 40 more commits of the integration branch. The 10 mutants of the 50-seed sample are `rr-04`, `rr-08`, `rr-09`, `rr-13`, `rr-14`, `rr-64`, `rr-65`, `rr-66`, `rr-68` and `rr-76`: 10 of the 12 Rust `row_rule` mutants that the 4,096-row golden file misses. `rr-06` and `rr-71` are not in the sample.
+
+| Vectors per model | Runs (of 50) that catch all 10 sampled mutants |
+|---|---|
+| 50,000 | 2 |
+| 100,000 | 6 |
+| 200,000 | 34 |
+| 300,000 | 46 |
+| 400,000 | 47 |
+| 600,000 | 49 |
+| 800,000 | 50 |
+
+Every non-equivalent mutant of the other 17 measured models (a mutant belongs to the first model in its list row) is caught within 4,517 rows in every one of the 10 seeds (`intervals_role` is the largest). `row_rule` needs 295,487 rows in the 10-seed sample, and 708,101 rows (`rr-66`) in the 50-seed sample.
+
+Rerun:
+
+```sh
+verksted/_tools/bulk-mutants.sh prepare "$S"
+(cd "$S/tree/rcsr-engine" && cargo build --release --bin rcsr-formal-vectors)
+verksted/_tools/bulk-mutants.sh scan "$S" 1000000 4 <seed>...
+(cd formal/core && lake build)
+verksted/_tools/bulk-mutants.sh lean-build "$S"
+verksted/_tools/bulk-mutants.sh lean-scan "$S" 200000 <seed>...
+verksted/_tools/bulk-mutants.sh summary <scan and lean-scan output> verksted/_tools/bulk-mutants.eq 4096 10000 100000 400000
+verksted/_tools/bulk-mutants.sh time <vectors binary> <checker> "$T" 3 <seed> 100000 400000
+```
+
+`bulk-mutants.sh -h` describes every command. The test `bulk_vectors_are_deterministic_and_prefix_stable` checks both properties for every model at a count `n` and at `2n` with seed 7 (`n` depends on the model), and `verksted/_tools/tests/test-bulk-mutants.sh` tests the runner on a fake generator.
 
 ## When a modelled function changes
 
@@ -256,7 +304,7 @@ Steps, in order. Every step runs even when an earlier one failed, except that `m
 | inventory | the audit output equals `formal/THEOREMS.txt` |
 | replay | `lake env leanchecker <module>`, one call per module, no retry |
 | golden | `rcsr_model_check formal/vectors/golden/*.vec` |
-| bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 100,000 vectors per model (`count / 64` lines for a list model of P3), seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
+| bulk | `rcsr-formal-vectors --bulk` from the release build of the tested tree, 400,000 vectors per model (`count / 64` lines for a list model of P3, 6,250 lines for `settle_slot`), seeded by the first 15 hex digits of HEAD, then `rcsr_model_check` |
 | math-packages | runs only when `formal/math/lakefile.toml` exists: `formal-packages.sh` links the shared packages; exit 3 of it is exit 3 of the gate |
 | math-build | `lake build` in `formal/math` under `flock`; fails on a nonzero exit, a `Built Mathlib.` line or a warning other than the one allowed Lake line |
 | math-audit | `lake env lean --run Audit.lean` in `formal/math` exits 0 |
@@ -304,7 +352,7 @@ The machine key `ELAN_BIN` in the local `machine.md` names the directory that ho
 | `FitnessBook::totals`, `FitnessBook::block_totals`, `FitnessBook::band_pass` and `band_pass_forced` in `rcsr-engine/src/trading.rs` | `RcsrCore/Trading/Book.lean` | `rowStep_congr`, `segStep_congr`, `pass_congr`, `bandPass_factors`, `rowStep_sim`, `segStep_sim`, `pass_sim`, `thr_plain`, `plain_eq_band`, `totals_eq_bandPass`, `blockTotals_eq_bandPass`, `nf_bump_keep`, `nf_bump_set`, `size_bump`, `segStep_out_size`, `segStep_nf_keep`, `pass_nonfinite` | a book without regime mask, position layer and sd-unit band only (see Book check: the reductions of FitnessBook); `gross` is the lane and warp tree with the addition as a parameter, not a sum; `plain_eq_band`, `totals_eq_bandPass` and `blockTotals_eq_bandPass` assume `ThrLaws` and a non-NaN threshold; counters are unbounded `Nat`; the tie to the Rust functions is the `book_totals`, `book_block_totals` and `book_band_pass` vectors and the span hashes |
 | order key of a double (`Prim.key`) | `RcsrCore/FloatOrder.lean` | `mag_strictMono`, `mag_lt_iff`, `mag_zero`, `magBits_lt`, `key_eq`, `key_lt_iff_sval_lt`, `key_eq_iff` | the key is strictly monotone in the exact value of a double in both directions (`sval` is the value times 2^1074; for infinities and NaN patterns it is an order-preserving stand-in, so a caller that needs a value adds `isFinite`); two bit patterns share a key exactly when they are equal or both are zeros; IEEE 754 arithmetic (rounding of `+`, `*`, `/`, `sqrt`, libm) is not covered |
 | row interval rules of `rcsr-engine/src/flat_bound/rows.rs` (`point`, `dn`, `up`, `join_nan`, `clean`, `div` and the other row rules), the device copy in `rcsr-engine/src/cuda/check_rows.h` | `RcsrCore/FlatBound/Interval/Order.lean`, `RcsrCore/FlatBound/Interval/Laws.lean`, `RcsrCore/FlatBound/Interval/Rules.lean`, `RcsrCore/FlatBound/Interval/Basic.lean` | `key_range`, `key_nan`, `key_fneg`, `isNaN_fneg`, `key_fabs`, `isNaN_fabs`, `step_nan`, `step_key`, `step_inf`, `key_GUARD`, `key_EXP_LIMIT`, `feq_iff`, `flt_iff`, `fle_iff`, `point_sound`, `contains_nanRow`, `contains_full`, `wf_nanRow`, `wf_full`, `joinNan_eq_nmax` | definitions and basic lemmas only; the soundness of each rule is not proven here; every arithmetic law is a field of `ArithLaws`; the model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes (Row rules: tie to the code) |
-| `rule`, the operator arms of `row_iv`, in `rcsr-engine/src/flat_bound/rows.rs` | `RcsrCore/FlatBound/Interval/Rules.lean`, replayed by `runRule` in `formal/core/Check.lean` | none: the tie is the 4,096-vector golden file `formal/vectors/golden/row_rule.vec`, 400,000 bulk vectors and the `row_rules` manifest entry (60 spans) | the replay runs the model on Lean's native `Float` operations and takes the `exp` and `tanh` values from the vector, so it does not check the libm calls; the device copy is tied by `mirror` hashes only |
+| `rule`, the operator arms of `row_iv`, in `rcsr-engine/src/flat_bound/rows.rs` | `RcsrCore/FlatBound/Interval/Rules.lean`, replayed by `runRule` in `formal/core/Check.lean` | none: the tie is the 4,096-vector golden file `formal/vectors/golden/row_rule.vec`, the bulk vectors of the gate (Choice of the bulk vector count) and the `row_rules` manifest entry (60 spans) | the replay runs the model on Lean's native `Float` operations and takes the `exp` and `tanh` values from the vector, so it does not check the libm calls; the device copy is tied by `mirror` hashes only |
 | soundness of the row rules `add`, `sub`, `min`, `max`, `greater`, `select` (`if`), `neg`, `abs`, `square` (`finish_nan`, `add`, `sub`, `square_iv`, `unary_nan`, `min_max`, `greater`, `select` and the `neg`, `abs`, `square` arms of `row_iv` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/AddSub.lean`, `RcsrCore/FlatBound/Interval/Select.lean`, `RcsrCore/FlatBound/Interval/Unary.lean` | `add_sound`, `sub_sound`, `minMax_sound`, `greater_sound`, `select_sound`, `neg_sound`, `abs_sound`, `square_sound`, `finishNan_sound`, `unaryNan_sound`, `squareIv_sound` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `sub_nan_iff`, `sub_mono`, `min_key`, `max_key`, `mul_nan_iff`, `mul_mono_left`, `mul_anti_left`, `mul_comm`, `mul_self_nonneg`; `min`, `max` and `greater` model the evaluator arms that return NaN for a NaN operand; `square` is `O.mul x x`; the evaluator arms are restated by hand and have no vectors; the model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes (Row rules: tie to the code) |
 | soundness of the row rules `mul` and `div` (`corners`, `mul`, `div` in `rcsr-engine/src/flat_bound/rows.rs`), against the `Mul` and `Div` arms of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Mul.lean`, `RcsrCore/FlatBound/Interval/Div.lean` | `corners_wf`, `corners_keys`, `mul_sound`, `evalDiv_nan_of_nan`, `evalDiv_guard`, `evalDiv_out`, `div_part_sound`, `divS2_flag_keys`, `divS2_cov`, `div_sound` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed; laws used from `ArithLaws`: `min_key`, `max_key`, `mul_nan_iff`, `mul_mono_left`, `mul_anti_left`, `mul_comm`, `div_nan_iff`, `div_mono_num`, `div_anti_num`, `div_den_pos`, `div_den_neg`; `evalDiv` is `NAN` for `fabs y < GUARD` (`1e-12`) and `O.div x y` otherwise; no law divides by a value of key 0, because each divisor part is clamped with `O.min b.hi NEG_GUARD` or `O.max b.lo GUARD`; the possible-NaN flags are `0 * inf` (`containsZero`, `hasInf`), the guard zone and `inf / inf`; the evaluator arms are restated by hand and have no vectors; the model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes (Row rules: tie to the code) |
 | soundness of the libm row rules `exp`, `tanh`, `logistic`, `gauss` (`exp_guarded`, `exp_raw`, `tanh`, `logistic`, `gauss` in `rcsr-engine/src/flat_bound/rows.rs`), against the evaluator arms `Exp`, `Tanh`, `Logistic`, `Gauss` of `eval` in `rcsr-engine/src/expr.rs` | `RcsrCore/FlatBound/Interval/Libm.lean` | `exp_sound`, `tanh_sound`, `logistic_sound`, `gauss_sound`, `expRaw_sound`, `dn_le_value`, `value_le_up`, `one_add_ge_one`, `toInt_neg_of_nonneg` | for operand intervals that contain the operand values, the result interval contains the evaluator value, NaN state included, and is well-formed, under the libm hypotheses `LibmPair ivf cpuf u.toInt` with `0 <= u.toInt` and `ExpRange` or `TanhRange` (see Libm hypotheses of the row check); the widening `u` is a parameter, `CHECK_ULPS = 64` is one instance; laws used from `ArithLaws`: `add_nan_iff`, `add_mono`, `add_zero`, `div_nan_iff`, `div_den_pos`, `min_key`, `max_key`, `mul_self_nonneg`, `neg_mul`, and those of `squareIv_sound`; `evalExp` (`+inf` above 700), `evalLogistic` (`1 / (1 + cpuExp (-x))`) and `evalGauss` (`cpuExp ((-x) * x)`) restate the evaluator arms by hand, and no vector covers them; no theorem says that a libm satisfies the hypotheses; the model is tied to `rows.rs` by the `row_rule` vectors and the `row_rules` span hashes (Row rules: tie to the code) |

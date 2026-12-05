@@ -24,3 +24,7 @@ A non-finite value anywhere in a tree makes the candidate infeasible. NaN and in
 | `min`, `max`, `atan2`, `equal`, `less`, `less_or_equal`, `greater`, `greater_or_equal`, `and`, `or`, `xor` | all | NaN when an operand is NaN. |
 
 The device evaluator works in f32 and may differ in the last bits and in overflow range; its `ln` and `pow` use the same domain rules as this table. The status routing of the device fit (`docs/gpu-backend.md`) covers the f32 cases.
+
+## Supported sets per evaluator
+
+`op_coverage_tests` (`rcsr-engine/src/op_coverage_tests.rs`) pins, for every operator index of `enum Op`, which evaluator and analyser handles it and which refuses it. Handled, out of 66: SoA evaluator 30, device compiler 46, device fit opcodes 43, interval bound 13, row-check program 17, definedness analysis total 65, output-range rule 32, dimension inference 62. Changing any of these sets fails one named test until the table and the count change with it.
