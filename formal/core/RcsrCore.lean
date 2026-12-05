@@ -6,6 +6,7 @@ import RcsrCore.TradingGpu.Band
 import RcsrCore.FlatBound.Classify
 import RcsrCore.ErrorOrder
 import RcsrCore.FlatBound.Planes
+import RcsrCore.FlatBound.Settle
 import RcsrCore.FlatBound.Rows
 import RcsrCore.FloatOrder
 import RcsrCore.FlatBound.Interval.Order
