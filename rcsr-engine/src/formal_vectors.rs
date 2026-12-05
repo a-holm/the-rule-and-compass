@@ -9,8 +9,9 @@ use std::cmp::Ordering;
 use std::fmt::Write;
 
 use crate::flat_bound::rows::{
-    rule, square_iv, RowIv, CK_ABS, CK_ADD, CK_DIV, CK_EXP, CK_GAUSS, CK_GREATER, CK_IF, CK_LOGISTIC, CK_MAX, CK_MIN, CK_MUL,
-    CK_NEG, CK_SQUARE, CK_SUB, CK_TANH, NAN_CERTAIN, NAN_MAYBE, NAN_NO,
+    class_of_value, classify, rule, square_iv, RowClass, RowIv, Thresholds, CK_ABS, CK_ADD, CK_DIV, CK_EXP, CK_GAUSS,
+    CK_GREATER, CK_IF, CK_LOGISTIC, CK_MAX, CK_MIN, CK_MUL, CK_NEG, CK_SQUARE, CK_SUB, CK_TANH, NAN_CERTAIN, NAN_MAYBE,
+    NAN_NO,
 };
 
 /// Lines of a committed golden file.
@@ -25,6 +26,9 @@ pub const MODELS: &[&str] = &[
     "f64_sub",
     "band_next",
     "row_rule",
+    "thresholds_new",
+    "classify",
+    "class_of_value",
     "intervals_reaches",
     "intervals_interval_reaches",
     "intervals_inside",
@@ -57,6 +61,10 @@ impl SplitMix64 {
 
     fn pick(&mut self, items: &[u64]) -> u64 {
         items[(self.next() % items.len() as u64) as usize]
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
     }
 }
 
@@ -424,6 +432,109 @@ fn row_rule_rows(count: usize, seed: u64) -> Vec<[u64; 15]> {
     rows
 }
 
+fn thresholds_new_row(threshold: u64, band: u64) -> Vec<u64> {
+    match Thresholds::new(f64::from_bits(threshold), f64::from_bits(band)) {
+        Some(t) => vec![threshold, band, 1, t.enter.to_bits(), t.stay.to_bits()],
+        None => vec![threshold, band, 0, 0, 0],
+    }
+}
+
+fn thresholds_new_rows(count: usize, seed: u64) -> Vec<Vec<u64>> {
+    let base = base_values();
+    let directed = directed_values();
+    let mut rows = Vec::new();
+    for &a in &base {
+        for &b in &base {
+            rows.push(thresholds_new_row(a, b));
+        }
+    }
+    let mut rng = SplitMix64(seed);
+    while rows.len() < count {
+        let a = if rng.next() % 4 == 0 { rng.pick(&directed) } else { rng.next() };
+        let b = near_operand(&mut rng, a, &directed) & if rng.next() % 4 == 0 { u64::MAX } else { !SIGN };
+        rows.push(thresholds_new_row(a, b));
+    }
+    rows
+}
+
+fn class_code(c: RowClass) -> u64 {
+    match c {
+        RowClass::Nonfinite => 0,
+        RowClass::Enter => 1,
+        RowClass::Stay => 2,
+        RowClass::Neither => 3,
+        RowClass::Undecided => 4,
+    }
+}
+
+fn classify_row(lo: u64, hi: u64, nan: u64, enter: u64, stay: u64) -> Vec<u64> {
+    let v = RowIv { lo: f64::from_bits(lo), hi: f64::from_bits(hi), nan: nan as u8 };
+    let t = Thresholds { enter: f64::from_bits(enter), stay: f64::from_bits(stay) };
+    vec![lo, hi, nan, enter, stay, class_code(classify(v, t))]
+}
+
+fn class_of_value_row(p: u64, enter: u64, stay: u64) -> Vec<u64> {
+    let t = Thresholds { enter: f64::from_bits(enter), stay: f64::from_bits(stay) };
+    vec![p, enter, stay, class_code(class_of_value(f64::from_bits(p), t))]
+}
+
+/// Threshold pairs `(enter, stay)`: equal, ordered, reversed, the two zeros, the extremes, a NaN.
+fn threshold_pairs() -> [(u64, u64); 6] {
+    [(1.0f64, 1.0f64), (1.5, 0.5), (0.5, 1.5), (0.0, -0.0), (f64::MAX, f64::MIN), (f64::NAN, 0.0)].map(|(e, s)| (e.to_bits(), s.to_bits()))
+}
+
+fn classify_rows(count: usize, seed: u64) -> Vec<Vec<u64>> {
+    let ends = [f64::NEG_INFINITY, f64::MIN, -1.0, -0.0, 0.0, 1e-310, 0.5, 1.0, 1.5, 2.0, f64::MAX, f64::INFINITY, f64::NAN].map(f64::to_bits);
+    let pairs = threshold_pairs();
+    let directed = directed_values();
+    let mut rows = Vec::new();
+    for &lo in &ends {
+        for &hi in &ends {
+            for nan in 0..3u64 {
+                for &(e, s) in &pairs {
+                    rows.push(classify_row(lo, hi, nan, e, s));
+                }
+            }
+        }
+    }
+    let mut rng = SplitMix64(seed);
+    while rows.len() < count {
+        let (e, s) = if rng.next() % 2 == 0 { pairs[rng.below(pairs.len())] } else { (rng.next(), rng.next()) };
+        let near = [e, s, f64::from_bits(e).next_up().to_bits(), f64::from_bits(e).next_down().to_bits(), f64::from_bits(s).next_up().to_bits(), f64::from_bits(s).next_down().to_bits()];
+        let end = |rng: &mut SplitMix64| match rng.next() % 4 {
+            0 => rng.pick(&ends),
+            1 | 2 => rng.pick(&near),
+            _ => if rng.next() % 2 == 0 { rng.pick(&directed) } else { rng.next() },
+        };
+        let (lo, hi) = (end(&mut rng), end(&mut rng));
+        rows.push(classify_row(lo, hi, rng.next() % 3, e, s));
+    }
+    rows
+}
+
+fn class_of_value_rows(count: usize, seed: u64) -> Vec<Vec<u64>> {
+    let pairs = threshold_pairs();
+    let directed = directed_values();
+    let mut rows = Vec::new();
+    for &p in &directed {
+        for &(e, s) in &pairs {
+            rows.push(class_of_value_row(p, e, s));
+        }
+    }
+    let mut rng = SplitMix64(seed);
+    while rows.len() < count {
+        let (e, s) = if rng.next() % 2 == 0 { pairs[rng.below(pairs.len())] } else { (rng.next(), rng.next()) };
+        let near = [e, s, f64::from_bits(e).next_up().to_bits(), f64::from_bits(e).next_down().to_bits(), f64::from_bits(s).next_up().to_bits(), f64::from_bits(s).next_down().to_bits()];
+        let p = match rng.next() % 4 {
+            0 => rng.pick(&directed),
+            1 | 2 => rng.pick(&near),
+            _ => rng.next(),
+        };
+        rows.push(class_of_value_row(p, e, s));
+    }
+    rows
+}
+
 /// Rows a file of `model` always holds, whatever the count asked for.
 pub fn directed_len(model: &str) -> Option<usize> {
     let (b, d) = (base_values().len(), directed_values().len());
@@ -433,6 +544,9 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "ulps_step" => Some(b * directed_steps().len() + 4 * d),
         "band_next" => Some(3 * 3 * 2 * 3 * (b + 6)),
         "row_rule" => Some(row_rule_directed().len()),
+        "thresholds_new" => Some(b * b),
+        "classify" => Some(13 * 13 * 3 * 6),
+        "class_of_value" => Some(d * 6),
         _ => split::directed_len(model),
     }
 }
@@ -443,6 +557,9 @@ pub fn sig(model: &str) -> Option<&'static str> {
         "cmp_error" | "ulps_step" | "f64_add" | "f64_sub" => Some("w,w->w"),
         "band_next" => Some("w,w,w,w,w,w->w,w"),
         "row_rule" => Some("w,w,w,w,w,w,w,w,w,w,w,w->w,w,w"),
+        "thresholds_new" => Some("w,w->w,w,w"),
+        "classify" => Some("w,w,w,w,w->w"),
+        "class_of_value" => Some("w,w,w->w"),
         _ => split::sig(model),
     }
 }
@@ -465,6 +582,9 @@ pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
         "ulps_step" => ulps_step_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "band_next" => band_next_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "row_rule" => row_rule_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "thresholds_new" => thresholds_new_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "classify" => classify_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "class_of_value" => class_of_value_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         _ => split::lines(model, count, seed)?,
     };
     let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);

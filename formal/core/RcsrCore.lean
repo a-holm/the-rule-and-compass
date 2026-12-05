@@ -3,6 +3,7 @@ import RcsrCore.F64
 import RcsrCore.Fold
 import RcsrCore.FloatOrd
 import RcsrCore.TradingGpu.Band
+import RcsrCore.FlatBound.Classify
 import RcsrCore.ErrorOrder
 import RcsrCore.FlatBound.Planes
 import RcsrCore.FlatBound.Rows
