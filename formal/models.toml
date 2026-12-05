@@ -1145,3 +1145,57 @@ file = "rcsr-engine/src/flat_bound/rows.rs"
 anchor = "pub fn class_of_value(p: f64, t: Thresholds) -> RowClass {"
 close = "}"
 sha256 = "e5c5e8ca6bc2f26f4722850e3dd1065bc7e2a36a2aea6cee8b8c5650e7577118"
+
+[[model]]
+id = "settle_slot"
+project = "P3"
+lean = "formal/core/RcsrCore/FlatBound/Settle.lean"
+vectors = "settle_slot"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn settle_slot("
+close = "}"
+sha256 = "9cd013f2de82bae949f6eca25a3b89c4f823705b5962609dff4c86d974c102d1"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn classify(v: RowIv, t: Thresholds) -> RowClass {"
+close = "}"
+sha256 = "8f2c188e353fd1e443d9d93b68d641b797d9d689ec58f395e909b94559ea3398"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn class_of_value(p: f64, t: Thresholds) -> RowClass {"
+close = "}"
+sha256 = "e5c5e8ca6bc2f26f4722850e3dd1065bc7e2a36a2aea6cee8b8c5650e7577118"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub fn row_iv(words: &[u32], col: &impl Fn(usize) -> f64) -> RowIv {"
+close = "}"
+sha256 = "216167b3f3fe2c80e914dfb3527c5aff3161a8b3f15b138ae8d14ef50d20fc6d"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub const SLOT_UNDECIDED_CAP: usize = 4096;"
+sha256 = "7c901651fbfcd375f8e1e075ff5a51c6c959c6af80b5df317b5494ecfc4ae17d"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub enum SlotState {"
+close = "}"
+sha256 = "5ab832b8b77599a8ab2ea39ff59518994b114b4300c6c249bc47b81514cecfcf"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/flat_bound/rows.rs"
+anchor = "pub struct SlotPlanes {"
+close = "}"
+sha256 = "0032298c9b71306d58cb5ced13d9a1e8363188edd88258b5a12066b0512a95b4"

@@ -9,15 +9,19 @@ use std::cmp::Ordering;
 use std::fmt::Write;
 
 use crate::flat_bound::rows::{
-    class_of_value, classify, rule, square_iv, RowClass, RowIv, Thresholds, CK_ABS, CK_ADD, CK_DIV, CK_EXP, CK_GAUSS,
-    CK_GREATER, CK_IF, CK_LOGISTIC, CK_MAX, CK_MIN, CK_MUL, CK_NEG, CK_SQUARE, CK_SUB, CK_TANH, NAN_CERTAIN, NAN_MAYBE,
-    NAN_NO,
+    class_of_value, classify, compile_check_program, row_iv, rule, settle_slot, square_iv, RowClass, RowIv, SlotState,
+    Thresholds, CK_ABS, CK_ADD, CK_DIV, CK_EXP, CK_GAUSS, CK_GREATER, CK_IF, CK_LOGISTIC, CK_MAX, CK_MIN, CK_MUL, CK_NEG,
+    CK_SQUARE, CK_SUB, CK_TANH, NAN_CERTAIN, NAN_MAYBE, NAN_NO, SLOT_UNDECIDED_CAP,
 };
 
 /// Lines of a committed golden file.
 pub const GOLDEN_COUNT: usize = 4096;
 /// Seed of the committed golden files.
 pub const GOLDEN_SEED: u64 = 0x5eed_0001;
+/// A list model of project P3 holds `count / LIST_SCALE` lines when `count` vectors are asked for.
+pub const LIST_SCALE: usize = 64;
+/// From this count on a file of a list model of project P3 also holds the large cases (bulk flow only).
+pub const BULK_MIN: usize = 50_000;
 /// Models with a generator, in file order.
 pub const MODELS: &[&str] = &[
     "cmp_error",
@@ -41,6 +45,7 @@ pub const MODELS: &[&str] = &[
     "cpcv_hole",
     "cpcv_usable",
     "cpcv_slice",
+    "settle_slot",
 ];
 
 mod split;
@@ -535,6 +540,101 @@ fn class_of_value_rows(count: usize, seed: u64) -> Vec<Vec<u64>> {
     rows
 }
 
+fn state_code(s: &SlotState) -> u64 {
+    match s {
+        SlotState::Inf => 0,
+        SlotState::Settled => 1,
+        SlotState::Unsettled => 2,
+    }
+}
+
+/// One `settle_slot` vector over the program `exp(x0)`. `kinds[row]` picks the column value: 0 far below
+/// both thresholds, 1 between them, 2 far above, 3 at the enter threshold (undecided), 4 at the stay
+/// threshold (undecided), 5 NaN, 6 `+inf`. `values[row]` is what the patch reads for the row.
+fn settle_slot_line(kinds: &[u8], values: &[u64]) -> String {
+    use crate::expr::{input, node, Op};
+    let n = kinds.len();
+    let (x_enter, x_stay) = (1.0f64, 0.5f64);
+    let t = Thresholds { enter: x_enter.exp(), stay: x_stay.exp() };
+    let col: Vec<f64> = kinds
+        .iter()
+        .map(|k| match k {
+            0 => -3.0,
+            1 => 0.75,
+            2 => 4.0,
+            3 => x_enter,
+            4 => x_stay,
+            5 => f64::NAN,
+            _ => f64::INFINITY,
+        })
+        .collect();
+    let cols = vec![col];
+    let words = compile_check_program(&node(Op::Exp, vec![input(0)]), 1).expect("exp(x0) has a check program");
+    let ivs: Vec<RowIv> = (0..n).map(|row| row_iv(&words, &|k| cols[k][row])).collect();
+    let out = settle_slot(&words, &cols, n, t, |row| f64::from_bits(values[row]));
+    line(&[
+        Field::W(n as u64),
+        Field::W(t.enter.to_bits()),
+        Field::W(t.stay.to_bits()),
+        Field::L(ivs.iter().map(|v| v.lo.to_bits()).collect()),
+        Field::L(ivs.iter().map(|v| v.hi.to_bits()).collect()),
+        Field::L(ivs.iter().map(|v| v.nan as u64).collect()),
+        Field::L(values.to_vec()),
+        Field::W(state_code(&out.state)),
+        Field::L(out.enter.iter().map(|&w| w as u64).collect()),
+        Field::L(out.stay.iter().map(|&w| w as u64).collect()),
+        Field::L(out.undecided.iter().map(|&r| r as u64).collect()),
+        Field::W(out.patched_nonfinite as u64),
+    ])
+}
+
+/// Values the patch may read: below, between and above the thresholds, at them, and non-finite ones.
+fn patch_values() -> [u64; 9] {
+    [-1.0f64, 2.0, 5.0, 1.0f64.exp(), 0.5f64.exp(), f64::MAX, f64::MIN, f64::NAN, f64::INFINITY].map(f64::to_bits)
+}
+
+fn settle_slot_lines(want: usize, large: bool, seed: u64) -> Vec<String> {
+    let finite = &patch_values()[..7];
+    let all = patch_values();
+    let mut lines = Vec::new();
+    // Directed: every row count around a word boundary, each with only decided rows, with undecided rows
+    // patched finite, and with one non-finite patch value.
+    for n in [0usize, 1, 31, 32, 33, 64, 65] {
+        let decided: Vec<u8> = (0..n).map(|i| (i % 3) as u8).collect();
+        let mixed: Vec<u8> = (0..n).map(|i| (i % 5) as u8).collect();
+        let vals: Vec<u64> = (0..n).map(|i| finite[i % finite.len()]).collect();
+        lines.push(settle_slot_line(&decided, &vals));
+        lines.push(settle_slot_line(&mixed, &vals));
+        let mut bad = vals.clone();
+        if n > 4 {
+            bad[4] = f64::NAN.to_bits();
+        }
+        lines.push(settle_slot_line(&mixed, &bad));
+    }
+    if large {
+        // The cap: exactly SLOT_UNDECIDED_CAP undecided rows settle, one more does not.
+        for n in [SLOT_UNDECIDED_CAP, SLOT_UNDECIDED_CAP + 1, 2 * SLOT_UNDECIDED_CAP + 1] {
+            let und: Vec<u8> = vec![3; n];
+            let vals: Vec<u64> = (0..n).map(|i| finite[i % finite.len()]).collect();
+            lines.push(settle_slot_line(&und, &vals));
+            let half: Vec<u8> = (0..n).map(|i| if i % 2 == 0 { 4 } else { 2 }).collect();
+            lines.push(settle_slot_line(&half, &vals));
+        }
+    }
+    let mut rng = SplitMix64(seed);
+    while lines.len() < want {
+        let n = 1 + rng.below(96);
+        let nonfinite_rows = rng.next() % 4 == 0;
+        let nonfinite_values = rng.next() % 4 == 0;
+        let kinds: Vec<u8> = (0..n)
+            .map(|_| if nonfinite_rows && rng.next() % 16 == 0 { 5 + (rng.next() % 2) as u8 } else { (rng.next() % 5) as u8 })
+            .collect();
+        let vals: Vec<u64> = (0..n).map(|_| if nonfinite_values && rng.next() % 8 == 0 { rng.pick(&all) } else { rng.pick(finite) }).collect();
+        lines.push(settle_slot_line(&kinds, &vals));
+    }
+    lines
+}
+
 /// Rows a file of `model` always holds, whatever the count asked for.
 pub fn directed_len(model: &str) -> Option<usize> {
     let (b, d) = (base_values().len(), directed_values().len());
@@ -547,6 +647,7 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "thresholds_new" => Some(b * b),
         "classify" => Some(13 * 13 * 3 * 6),
         "class_of_value" => Some(d * 6),
+        "settle_slot" => Some(21),
         _ => split::directed_len(model),
     }
 }
@@ -560,8 +661,16 @@ pub fn sig(model: &str) -> Option<&'static str> {
         "thresholds_new" => Some("w,w->w,w,w"),
         "classify" => Some("w,w,w,w,w->w"),
         "class_of_value" => Some("w,w,w->w"),
+        "settle_slot" => Some("w,w,w,[w],[w],[w],[w]->w,[w],[w],[w],w"),
         _ => split::sig(model),
     }
+}
+
+/// Vector lines of the file of `model` when `count` vectors are asked for: `count / LIST_SCALE` for a
+/// list model of project P3, whose lines hold whole slots, and `count` for every other model.
+pub fn lines_for(model: &str, count: usize) -> Option<usize> {
+    sig(model)?;
+    Some(if matches!(model, "settle_slot") { count / LIST_SCALE } else { count })
 }
 
 fn word_line(words: &[u64]) -> String {
@@ -569,12 +678,40 @@ fn word_line(words: &[u64]) -> String {
     words.join(" ")
 }
 
-/// The text of a vector file with exactly `count` vector lines. `None` for an unknown model
-/// or a `count` below [`directed_len`].
+/// One field of a vector line: a word or a list of words.
+enum Field {
+    W(u64),
+    L(Vec<u64>),
+}
+
+fn line(fields: &[Field]) -> String {
+    let mut s = String::new();
+    for f in fields {
+        if !s.is_empty() {
+            s.push(' ');
+        }
+        match f {
+            Field::W(w) => write!(s, "{w:016x}").expect("write to a String"),
+            Field::L(ws) => {
+                s.push('[');
+                for w in ws {
+                    write!(s, " {w:016x}").expect("write to a String");
+                }
+                s.push_str(" ]");
+            }
+        }
+    }
+    s
+}
+
+/// The text of a vector file with exactly `lines_for(model, count)` vector lines. `None` for an
+/// unknown model or when that is below [`directed_len`].
 pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
-    if count < directed_len(model)? {
+    let want = lines_for(model, count)?;
+    if want < directed_len(model)? {
         return None;
     }
+    let large = count >= BULK_MIN;
     let rows: Vec<String> = match model {
         "cmp_error" => cmp_error_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "f64_add" => f64_arith_rows(f64_add_row, count, seed).iter().map(|r| word_line(r)).collect(),
@@ -585,6 +722,7 @@ pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
         "thresholds_new" => thresholds_new_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "classify" => classify_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "class_of_value" => class_of_value_rows(count, seed).iter().map(|r| word_line(r)).collect(),
+        "settle_slot" => settle_slot_lines(want, large, seed),
         _ => split::lines(model, count, seed)?,
     };
     let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);

@@ -138,6 +138,12 @@ def nanSt (x : W) : FlatBound.Rows.NanSt :=
 def classCode : FlatBound.Rows.RowClass → W
   | .nonfinite => 0 | .enter => 1 | .stay => 2 | .neither => 3 | .undecided => 4
 
+def stateCode : FlatBound.Rows.SlotState → W
+  | .inf => 0 | .settled => 1 | .unsettled => 2
+
+def planeOut (p : FlatBound.Planes.Plane) : Field := .l (p.toList.map (·.setWidth 64))
+def natList (xs : List Nat) : Field := .l (xs.map (BitVec.ofNat 64))
+
 /-- The registry: one line per model. `sig` is the text after `sig=` in the vector header. -/
 def model (name : String) : Option Model :=
   match name with
@@ -208,6 +214,16 @@ def model (name : String) : Option Model :=
       | _ => none⟩
   | "cpcv_slice" => some ⟨"[w],w,w->[w]", fun
       | [.l pieces, .w lo, .w hi] => do pure [unIvs (Cpcv.slice (← ivs pieces) (int lo) (int hi))]
+      | _ => none⟩
+  | "settle_slot" => some ⟨"w,w,w,[w],[w],[w],[w]->w,[w],[w],[w],w", fun
+      | [.w n, .w e, .w s, .l lo, .l hi, .l nan, .l val] =>
+        let (lo, hi, nan, val) := (lo.toArray, hi.toArray, nan.toArray, val.toArray)
+        let t : TradingGpu.Thr W := ⟨e, s⟩
+        let cls := fun r => FlatBound.Rows.classify ⟨lo.getD r 0, hi.getD r 0, nanSt (nan.getD r 0)⟩ t
+        let cov := fun r => FlatBound.Rows.classOfValue t (val.getD r 0)
+        let o := FlatBound.Rows.settleSlot 4096 n.toNat cls cov
+        some [.w (stateCode o.state), planeOut o.enter, planeOut o.stay, natList o.undecided,
+          .w (BitVec.ofNat 64 o.patchedNonfinite)]
       | _ => none⟩
   | _ => none
 
