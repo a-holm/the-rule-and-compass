@@ -313,12 +313,12 @@ fn law_fields_have_tests() {
 }
 
 /// `rcsr-formal-vectors --bulk` is a pure function of the seed, and the vector lines of the file at
-/// count `n` are the first vector lines of the file at count `2n` from the same seed; `settle_slot`
+/// count `n` are the first vector lines of the file at count `2n` from the same seed; a list model of P3
 /// keeps both counts below `BULK_MIN` (`docs/formal-verification.md`, Choice of the bulk vector count).
 #[test]
 fn bulk_vectors_are_deterministic_and_prefix_stable() {
     for model in formal_vectors::MODELS {
-        let scale = if *model == "settle_slot" { formal_vectors::LIST_SCALE } else { 1 };
+        let scale = formal_vectors::LIST_SCALE / formal_vectors::lines_for(model, formal_vectors::LIST_SCALE).expect("known model");
         let n = (formal_vectors::directed_len(model).expect("directed set") + 300) * scale;
         let rows = |count: usize, seed: u64| -> Vec<String> {
             let text = formal_vectors::vectors(model, count, seed).expect("count covers the directed set");

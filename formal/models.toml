@@ -1199,3 +1199,366 @@ file = "rcsr-engine/src/flat_bound/rows.rs"
 anchor = "pub struct SlotPlanes {"
 close = "}"
 sha256 = "0032298c9b71306d58cb5ced13d9a1e8363188edd88258b5a12066b0512a95b4"
+
+[[model]]
+id = "book_totals"
+project = "P3"
+lean = "formal/core/RcsrCore/Trading/Book.lean"
+vectors = "book_totals"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn totals(&self, pred: &[f64]) -> FitnessTotals {"
+close = "}"
+sha256 = "ee87c2beb5cf100543f697c406686db4ebf523481d913f47982ee40ca8d82e97"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn band_pass_forced(&self, pred: &[f64], band: f64, per_block: bool) -> Vec<FitnessTotals> {"
+close = "}"
+sha256 = "b95fbd827e392f92cfe8e7257593c5acc9c8de3af3159a16b629687aa563ae04"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn is_plain(&self) -> bool {"
+close = "}"
+sha256 = "40614c19adc39eaa66148770d55c1cfc634573d4e84fe378c8fb877c4a15cc28"
+
+# Modelled only on the branch of a book without regime mask, position layer and sd-unit band (Book.lean, scope).
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn resolve_band(&self, pred: &[f64]) -> f64 {"
+close = "}"
+sha256 = "81c3786b3408600a49f47541327f2e57e17a9a47c38b434c3436330a6b6337b3"
+
+# Modelled only on the branch of a book without regime mask, position layer and sd-unit band (Book.lean, scope).
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn force_flat<'a>(&self, pred: &'a [f64]) -> std::borrow::Cow<'a, [f64]> {"
+close = "}"
+sha256 = "a4859185a78366dd8f731072b5353bda1b00d243eac38046f9ebf388f25affdc"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn blocks(&self) -> usize {"
+close = "}"
+sha256 = "0fabf8d443aee0c76962761e1b96f48e46ac02290f829770f7427aecc739b929"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn block_of(&self, i: usize) -> usize {"
+close = "}"
+sha256 = "996a5d9a36973b4eba39b596bb1c9450ea8d39822aa02138a77e628b5962fb44"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub fn next(&self, state: BandState, score: f64) -> BandState {"
+close = "}"
+sha256 = "da96b1259b837f0b2f8d3b1e15fbd76d6711b3358e8b54f24d1585b73f814988"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn check_len(&self, pred: &[f64]) {"
+close = "}"
+sha256 = "f11f8e365eca4f3340406e797ce58d35787b981321f78f49ae288ed57631688b"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FIRST: u8 = 1;"
+sha256 = "7c94c60551f52106b957f9637f12028ec2d3f6bb49a9050e3310b7dcf13d95ff"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const LAST: u8 = 2;"
+sha256 = "62b75aa0f355831586692b097ec59e0ac0a978151ae29c52aace5aa8feb60624"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_SEGMENT_ROWS: usize = trading_gpu::DEFAULT_SEGMENT_ROWS;"
+sha256 = "2e90658b3ff71ef9abe217a33fc38a3378b54594e1fac6ec3d5cdb6fc7ba35dd"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_LANES: usize = trading_gpu::PNL_LANES;"
+sha256 = "e9d1355e97be870d86a6ff0ead62326b1ce1bce11d81ace70b6bf013214363f2"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_WARPS: usize = 8;"
+sha256 = "f146499ae9e755e09f83b70658697ae67c0c216d6181aaa15037e4b090de4340"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_MASK_OFF: u8 = 0x20;"
+sha256 = "8c88273fbeeb249a4274cb162a47e4c4640fdb4d4a7cf11954916ffbfa2e7f90"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub const DEFAULT_SEGMENT_ROWS: usize = 8_192;"
+sha256 = "d95eb28d51b8675d034cf210032349fd543a7e94ebf494ca5b3d86fa1d638f13"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub const PNL_LANES: usize = 32;"
+sha256 = "ba076d5e500eb58b844d97c638249f3003f5c53ecc3d6be4a06be5e5cb7983ec"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub struct BandState {"
+close = "}"
+sha256 = "65070ca9dcef74cac375a08b9aac6c29a0e421decb69de4afa1e9c680484bf43"
+
+[[model]]
+id = "book_block_totals"
+project = "P3"
+lean = "formal/core/RcsrCore/Trading/Book.lean"
+vectors = "book_block_totals"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn block_totals(&self, pred: &[f64]) -> Vec<FitnessTotals> {"
+close = "}"
+sha256 = "3a5d3520b70dcbc862654792ead1743fafc2fd22d075b104ed64cff6d4397ccb"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn band_pass_forced(&self, pred: &[f64], band: f64, per_block: bool) -> Vec<FitnessTotals> {"
+close = "}"
+sha256 = "b95fbd827e392f92cfe8e7257593c5acc9c8de3af3159a16b629687aa563ae04"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn is_plain(&self) -> bool {"
+close = "}"
+sha256 = "40614c19adc39eaa66148770d55c1cfc634573d4e84fe378c8fb877c4a15cc28"
+
+# Modelled only on the branch of a book without regime mask, position layer and sd-unit band (Book.lean, scope).
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn resolve_band(&self, pred: &[f64]) -> f64 {"
+close = "}"
+sha256 = "81c3786b3408600a49f47541327f2e57e17a9a47c38b434c3436330a6b6337b3"
+
+# Modelled only on the branch of a book without regime mask, position layer and sd-unit band (Book.lean, scope).
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn force_flat<'a>(&self, pred: &'a [f64]) -> std::borrow::Cow<'a, [f64]> {"
+close = "}"
+sha256 = "a4859185a78366dd8f731072b5353bda1b00d243eac38046f9ebf388f25affdc"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn blocks(&self) -> usize {"
+close = "}"
+sha256 = "0fabf8d443aee0c76962761e1b96f48e46ac02290f829770f7427aecc739b929"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn block_of(&self, i: usize) -> usize {"
+close = "}"
+sha256 = "996a5d9a36973b4eba39b596bb1c9450ea8d39822aa02138a77e628b5962fb44"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub fn next(&self, state: BandState, score: f64) -> BandState {"
+close = "}"
+sha256 = "da96b1259b837f0b2f8d3b1e15fbd76d6711b3358e8b54f24d1585b73f814988"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn check_len(&self, pred: &[f64]) {"
+close = "}"
+sha256 = "f11f8e365eca4f3340406e797ce58d35787b981321f78f49ae288ed57631688b"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FIRST: u8 = 1;"
+sha256 = "7c94c60551f52106b957f9637f12028ec2d3f6bb49a9050e3310b7dcf13d95ff"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const LAST: u8 = 2;"
+sha256 = "62b75aa0f355831586692b097ec59e0ac0a978151ae29c52aace5aa8feb60624"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_SEGMENT_ROWS: usize = trading_gpu::DEFAULT_SEGMENT_ROWS;"
+sha256 = "2e90658b3ff71ef9abe217a33fc38a3378b54594e1fac6ec3d5cdb6fc7ba35dd"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_LANES: usize = trading_gpu::PNL_LANES;"
+sha256 = "e9d1355e97be870d86a6ff0ead62326b1ce1bce11d81ace70b6bf013214363f2"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_WARPS: usize = 8;"
+sha256 = "f146499ae9e755e09f83b70658697ae67c0c216d6181aaa15037e4b090de4340"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_MASK_OFF: u8 = 0x20;"
+sha256 = "8c88273fbeeb249a4274cb162a47e4c4640fdb4d4a7cf11954916ffbfa2e7f90"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub const DEFAULT_SEGMENT_ROWS: usize = 8_192;"
+sha256 = "d95eb28d51b8675d034cf210032349fd543a7e94ebf494ca5b3d86fa1d638f13"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub const PNL_LANES: usize = 32;"
+sha256 = "ba076d5e500eb58b844d97c638249f3003f5c53ecc3d6be4a06be5e5cb7983ec"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub struct BandState {"
+close = "}"
+sha256 = "65070ca9dcef74cac375a08b9aac6c29a0e421decb69de4afa1e9c680484bf43"
+
+[[model]]
+id = "book_band_pass"
+project = "P3"
+lean = "formal/core/RcsrCore/Trading/Book.lean"
+vectors = "book_band_pass"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn band_pass_forced(&self, pred: &[f64], band: f64, per_block: bool) -> Vec<FitnessTotals> {"
+close = "}"
+sha256 = "b95fbd827e392f92cfe8e7257593c5acc9c8de3af3159a16b629687aa563ae04"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn band_pass(&self, pred: &[f64], band: f64, per_block: bool) -> Vec<FitnessTotals> {"
+close = "}"
+sha256 = "a02c0a92b1847350a400f0eae2a83132d57908935ae4ec7e8dd4b4d46569a81a"
+
+# Modelled only on the branch of a book without regime mask, position layer and sd-unit band (Book.lean, scope).
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn force_flat<'a>(&self, pred: &'a [f64]) -> std::borrow::Cow<'a, [f64]> {"
+close = "}"
+sha256 = "a4859185a78366dd8f731072b5353bda1b00d243eac38046f9ebf388f25affdc"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn blocks(&self) -> usize {"
+close = "}"
+sha256 = "0fabf8d443aee0c76962761e1b96f48e46ac02290f829770f7427aecc739b929"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub fn block_of(&self, i: usize) -> usize {"
+close = "}"
+sha256 = "996a5d9a36973b4eba39b596bb1c9450ea8d39822aa02138a77e628b5962fb44"
+
+[[model.span]]
+role = "modelled"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub fn next(&self, state: BandState, score: f64) -> BandState {"
+close = "}"
+sha256 = "da96b1259b837f0b2f8d3b1e15fbd76d6711b3358e8b54f24d1585b73f814988"
+
+[[model.span]]
+role = "assumption"
+file = "rcsr-engine/src/trading.rs"
+anchor = "fn check_len(&self, pred: &[f64]) {"
+close = "}"
+sha256 = "f11f8e365eca4f3340406e797ce58d35787b981321f78f49ae288ed57631688b"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FIRST: u8 = 1;"
+sha256 = "7c94c60551f52106b957f9637f12028ec2d3f6bb49a9050e3310b7dcf13d95ff"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const LAST: u8 = 2;"
+sha256 = "62b75aa0f355831586692b097ec59e0ac0a978151ae29c52aace5aa8feb60624"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_SEGMENT_ROWS: usize = trading_gpu::DEFAULT_SEGMENT_ROWS;"
+sha256 = "2e90658b3ff71ef9abe217a33fc38a3378b54594e1fac6ec3d5cdb6fc7ba35dd"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_LANES: usize = trading_gpu::PNL_LANES;"
+sha256 = "e9d1355e97be870d86a6ff0ead62326b1ce1bce11d81ace70b6bf013214363f2"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_WARPS: usize = 8;"
+sha256 = "f146499ae9e755e09f83b70658697ae67c0c216d6181aaa15037e4b090de4340"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading.rs"
+anchor = "pub const FITNESS_MASK_OFF: u8 = 0x20;"
+sha256 = "8c88273fbeeb249a4274cb162a47e4c4640fdb4d4a7cf11954916ffbfa2e7f90"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub const DEFAULT_SEGMENT_ROWS: usize = 8_192;"
+sha256 = "d95eb28d51b8675d034cf210032349fd543a7e94ebf494ca5b3d86fa1d638f13"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub const PNL_LANES: usize = 32;"
+sha256 = "ba076d5e500eb58b844d97c638249f3003f5c53ecc3d6be4a06be5e5cb7983ec"
+
+[[model.span]]
+role = "mirror"
+file = "rcsr-engine/src/trading_gpu.rs"
+anchor = "pub struct BandState {"
+close = "}"
+sha256 = "65070ca9dcef74cac375a08b9aac6c29a0e421decb69de4afa1e9c680484bf43"

@@ -3,7 +3,8 @@
 # Hermetic test of bulk-mutants.sh with a fake source tree and a fake vector generator: the schema text, the
 # refusal of a wrong occurrence count, the identical files of one seed, the first differing row of a seeded
 # mutant, the detection fractions of `table` and `summary`, and the rule for a generator failure (`FAILED`), a missing
-# id and seed pair, the golden seed, a `NOBUILD` line, a failed `scan` run and the message text of `die`.
+# id and seed pair, the golden seed, a `NOBUILD` line, a failed `scan` run and the message text of `die`. One case reads
+# the real tree: the imports of `lean-build` reach the Lean module of every vector model of formal/models.toml.
 # Writes: a temp dir that it removes.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -102,5 +103,21 @@ printf '1\tm1\tma\n' > "$T/badref/ids.tsv"
 RCSR_CPUS=2 bash "$BM" scan "$T/badref" 100 1 3 > /dev/null 2> "$T/dieerr"; rc=$?
 check die-plain-msg "$(cat "$T/dieerr")" "bulk-mutants: reference run failed (seed 3)"
 check die-plain-rc "$rc" "1"
+# the imports that lean-build gives Check.lean reach the Lean module of every vector model of formal/models.toml
+ROOT=$(cd "$HERE/../../.." && pwd)
+declare -A reached
+reach() {
+  [ -n "${reached[$1]:-}" ] && return
+  reached[$1]=1
+  local f=$ROOT/formal/core/${1//.//}.lean dep
+  [ -f "$f" ] || return
+  while read -r _ dep; do reach "$dep"; done < <(grep '^import RcsrCore\.' "$f")
+}
+while read -r _ m; do reach "$m"; done < <(sed -n "/^LEAN_IMPORTS='/,/'\$/p" "$BM" | sed "s/^LEAN_IMPORTS='//; s/'\$//" | grep '^import RcsrCore\.')
+unreached=$(awk '/^\[\[model\]\]/ { l = "" } /^lean = / { l = $3; gsub(/"/, "", l) } /^vectors = / && l != "" { print l }' "$ROOT/formal/models.toml" | sort -u | while read -r p; do
+  m=${p#formal/core/}; m=${m%.lean}; m=${m//\//.}
+  [ -n "${reached[$m]:-}" ] || echo "$m"
+done | tr '\n' ' ')
+check lean-imports-reach-vector-models "$unreached" ""
 if [ "$fails" -ne 0 ]; then echo "test-bulk-mutants: $fails failures"; exit 1; fi
 echo "test-bulk-mutants: ok"
