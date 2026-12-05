@@ -1,13 +1,12 @@
-# Single-point behaviour mutants of the functions that the 18 measured vector models call.
-# Format: id @@ models @@ file @@ occurrence @@ old @@ new
-#   models      comma list of the vector models the mutant is measured on: `scan` writes and compares their files, `lean-scan` replays them
-#   file        path from the repository root; .rs files are mutated as schemas, .lean files as text
-#   occurrence  k/n: the k-th of the n occurrences of the old text (n is checked)
-#   old, new    one-line expressions of the same type; a Rust mutant is built as
-#               `(if crate::mutant::on(K) { new } else { old })`, so one build holds every Rust mutant
-# Mutants of one file may share the exact same old text; their spans never overlap otherwise.
-# Equivalent mutants are the ids of bulk-mutants.eq (one `id reason` line each).
 #
+# Single-point behaviour mutants for the 18 measured vector models.
+# Format: id @@ models @@ file @@ occurrence @@ old @@ new
+#   models      comma list of the vector models the mutant is measured on: `scan` writes and compares their files for a Rust mutant, `lean-scan` replays them for a Lean mutant
+#   file        path from the repository root, with `<crate>` for the engine crate directory; .rs files are mutated as schemas, .lean files as text
+#   occurrence  k/n: the k-th of the n occurrences of the old text (n is checked)
+#   old, new    one-line texts; a Rust mutant is built as a branch `if crate::mutant::on(K) { new }` ahead of `{ old }`, so one build holds every Rust mutant
+# Mutants of one file may share the exact same old text; other spans never overlap.
+# Equivalent mutants are the ids of bulk-mutants.eq (one `id reason` line each).
 # error_order.rs: cmp_error
 ce-01 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/2 @@ v.is_nan() @@ (v.is_nan() && v.is_sign_positive())
 ce-02 @@ cmp_error @@ <crate>/src/error_order.rs @@ 1/2 @@ v == f64::INFINITY @@ v.abs() == f64::INFINITY

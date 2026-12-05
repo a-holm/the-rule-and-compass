@@ -1,5 +1,4 @@
 # Equivalent mutants of bulk-mutants.list: no input changes the output. Format: id reason.
-# Each is also uncaught in every seed at 1,000,000 vectors per model.
 ce-05 partial_cmp is None only for NaN, and the branch is reached only for class 0 (no NaN)
 ce-06 class 1 (+inf) against +inf compares Equal on both paths
 cp-07 an empty piece (a, a) is dropped by the retain in usable, the only caller of subtract
