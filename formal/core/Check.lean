@@ -144,6 +144,30 @@ def stateCode : FlatBound.Rows.SlotState → W
 def planeOut (p : FlatBound.Planes.Plane) : Field := .l (p.toList.map (·.setWidth 64))
 def natList (xs : List Nat) : Field := .l (xs.map (BitVec.ofNat 64))
 
+/-- Entry `k`; 0 past the end. `bookModel` turns each list field into an array once, before any row is read. -/
+def at0 (a : Array W) (k : Nat) : W := a.getD k 0
+
+def bookOf (thr band mh blocks : W) (excess flags blockOf : Array W) : Trading.Book W W :=
+  { n := excess.size, excess := at0 excess, flags := fun k => (at0 flags k).toNat,
+    blockOf := fun k => (at0 blockOf k).toNat, blocks := blocks.toNat,
+    threshold := thr, band := band, minHold := mh.toNat }
+
+def totalsOut (ts : List (Trading.Totals W)) : List Field :=
+  [.l (ts.map (·.gross)), natList (ts.map (·.flips)), natList (ts.map (·.exits)), natList (ts.map (·.longRows)),
+    .l (ts.map (fun t => bit t.nonfinite))]
+
+def gOps : Trading.GOps W := ⟨0, F64.add⟩
+def bookSig : String := "w,w,w,w,w,[w],[w],[w],[w]->[w],[w],[w],[w],[w]"
+
+/-- A book model: `run book band per_block prediction` returns the totals of the Rust function. Fields:
+threshold, band, min_hold, per_block, blocks, then the lists excess, flags, block_of and the prediction. -/
+def bookModel (run : Trading.Book W W → W → Bool → (Nat → W) → List (Trading.Totals W)) : Model :=
+  ⟨bookSig, fun
+    | [.w thr, .w band, .w mh, .w pb, .w blocks, .l ex, .l fl, .l bo, .l pred] =>
+      let (ex, fl, bo, pred) := (ex.toArray, fl.toArray, bo.toArray, pred.toArray)
+      some (totalsOut (run (bookOf thr band mh blocks ex fl bo) band (flag pb) (at0 pred)))
+    | _ => none⟩
+
 /-- The registry: one line per model. `sig` is the text after `sig=` in the vector header. -/
 def model (name : String) : Option Model :=
   match name with
@@ -225,6 +249,9 @@ def model (name : String) : Option Model :=
         some [.w (stateCode o.state), planeOut o.enter, planeOut o.stay, natList o.undecided,
           .w (BitVec.ofNat 64 o.patchedNonfinite)]
       | _ => none⟩
+  | "book_totals" => some (bookModel fun bk _ _ p => [Trading.totals TradingGpu.bitsArith gOps 0 bk p])
+  | "book_block_totals" => some (bookModel fun bk _ _ p => Trading.blockTotals TradingGpu.bitsArith gOps 0 bk p)
+  | "book_band_pass" => some (bookModel fun bk band pb p => Trading.bandPass TradingGpu.bitsArith gOps bk band pb p)
   | _ => none
 
 def checkFile (path : String) : IO Bool := do
