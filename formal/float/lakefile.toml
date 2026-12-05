@@ -1,6 +1,6 @@
-name = "rcsr_spike_floatlib"
+name = "rcsr_float"
 version = "0.1.0"
-defaultTargets = ["Spike"]
+defaultTargets = ["RcsrFloat"]
 
 [leanOptions]
 autoImplicit = false
@@ -21,4 +21,4 @@ name = "rcsr_core"
 path = "../core"
 
 [[lean_lib]]
-name = "Spike"
+name = "RcsrFloat"
