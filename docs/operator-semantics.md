@@ -27,4 +27,4 @@ The device evaluator works in f32 and may differ in the last bits and in overflo
 
 ## Supported sets per evaluator
 
-`op_coverage_tests` (`rcsr-engine/src/op_coverage_tests.rs`) pins, for every operator index of `enum Op`, which evaluator and analyser handles it and which refuses it. Handled, out of 66: SoA evaluator 30, device compiler 46, device fit opcodes 43, interval bound 13, row-check program 17, definedness analysis total 65, output-range rule 32, dimension inference 62. Changing any of these sets fails one named test until the table and the count change with it.
+`op_coverage_tests` (`rcsr-engine/src/op_coverage_tests.rs`) pins, for every operator index of `enum Op`, which evaluator and analyser handles it and which refuses it. Handled, out of 66: SoA evaluator 30, device compiler 46, device fit opcodes 43, interval bound 13, row-check program 17, definedness analysis total 65, output-range rule 40, dimension inference 62. Changing any of these sets fails one named test until the table and the count change with it.

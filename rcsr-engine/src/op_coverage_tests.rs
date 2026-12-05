@@ -41,13 +41,13 @@ const MATRIX: [Row; Op::COUNT] = [
     Row { op: Op::Input, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: R, units: H },
     Row { op: Op::Neg, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Exp, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
-    Row { op: Op::Ln, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
+    Row { op: Op::Ln, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Abs, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Sqrt, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
-    Row { op: Op::Sin, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
-    Row { op: Op::Cos, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
+    Row { op: Op::Sin, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
+    Row { op: Op::Cos, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Tan, soa: H, device: H, device_fit: H, bound: R, check: R, total: false, ranged: R, units: H },
-    Row { op: Op::Sinh, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
+    Row { op: Op::Sinh, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Cosh, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Tanh, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Logistic, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
@@ -61,9 +61,9 @@ const MATRIX: [Row; Op::COUNT] = [
     Row { op: Op::Sign, soa: H, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Erf, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Erfc, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
-    Row { op: Op::Asinh, soa: R, device: H, device_fit: R, bound: R, check: R, total: true, ranged: R, units: H },
-    Row { op: Op::Acosh, soa: R, device: H, device_fit: R, bound: R, check: R, total: true, ranged: R, units: H },
-    Row { op: Op::Atanh, soa: R, device: H, device_fit: R, bound: R, check: R, total: true, ranged: R, units: H },
+    Row { op: Op::Asinh, soa: R, device: H, device_fit: R, bound: R, check: R, total: true, ranged: H, units: H },
+    Row { op: Op::Acosh, soa: R, device: H, device_fit: R, bound: R, check: R, total: true, ranged: H, units: H },
+    Row { op: Op::Atanh, soa: R, device: H, device_fit: R, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::Add, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Sub, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
     Row { op: Op::Mul, soa: H, device: H, device_fit: H, bound: H, check: H, total: true, ranged: H, units: H },
@@ -72,7 +72,7 @@ const MATRIX: [Row; Op::COUNT] = [
     Row { op: Op::Mod, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
     Row { op: Op::Min, soa: H, device: H, device_fit: H, bound: R, check: H, total: true, ranged: R, units: H },
     Row { op: Op::Max, soa: H, device: H, device_fit: H, bound: R, check: H, total: true, ranged: R, units: H },
-    Row { op: Op::Atan2, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
+    Row { op: Op::Atan2, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: H, units: H },
     Row { op: Op::If, soa: H, device: H, device_fit: H, bound: R, check: H, total: true, ranged: R, units: H },
     Row { op: Op::Equal, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
     Row { op: Op::Less, soa: R, device: H, device_fit: H, bound: R, check: R, total: true, ranged: R, units: H },
@@ -337,7 +337,7 @@ fn the_counts_match_the_documented_sets() {
         count(|r| handled(r.ranged)),
         count(|r| handled(r.units)),
     ];
-    assert_eq!(got, [30, 46, 43, 13, 17, 65, 32, 62]);
+    assert_eq!(got, [30, 46, 43, 13, 17, 65, 40, 62]);
 }
 
 #[cfg(feature = "cuda")]
