@@ -132,6 +132,12 @@ def roleOf (x : W) : Intervals.Role :=
 def boxes (a : Lockbox.Box) (has : W) (b : Lockbox.Box) : List Lockbox.Box :=
   if flag has then [a, b] else [a]
 
+def nanSt (x : W) : FlatBound.Rows.NanSt :=
+  if x == 0 then .no else if x == 1 then .maybe else .certain
+
+def classCode : FlatBound.Rows.RowClass → W
+  | .nonfinite => 0 | .enter => 1 | .stay => 2 | .neither => 3 | .undecided => 4
+
 /-- The registry: one line per model. `sig` is the text after `sig=` in the vector header. -/
 def model (name : String) : Option Model :=
   match name with
@@ -142,6 +148,14 @@ def model (name : String) : Option Model :=
       let s := TradingGpu.next TradingGpu.bitsArith ⟨a[0]!, a[1]!, a[2]!.toNat⟩ ⟨a[3]! != 0, a[4]!.toNat⟩ a[5]!
       #[if s.long then 1 else 0, BitVec.ofNat 64 s.held])
   | "ulps_step" => some (words "w,w->w" fun a => #[FlatBound.Rows.ulpsStep a[0]! a[1]!])
+  | "thresholds_new" => some (words "w,w->w,w,w" fun a =>
+      match FlatBound.Rows.thresholdsNew TradingGpu.bitsArith 0 a[0]! a[1]! with
+      | some t => #[1, t.enter, t.stay]
+      | none => #[0, 0, 0])
+  | "classify" => some (words "w,w,w,w,w->w" fun a =>
+      #[classCode (FlatBound.Rows.classify ⟨a[0]!, a[1]!, nanSt a[2]!⟩ ⟨a[3]!, a[4]!⟩)])
+  | "class_of_value" => some (words "w,w,w->w" fun a =>
+      #[classCode (FlatBound.Rows.classOfValue ⟨a[1]!, a[2]!⟩ a[0]!)])
   | "row_rule" => some (words "w,w,w,w,w,w,w,w,w,w,w,w->w,w,w" runRule)
   | "intervals_reaches" => some ⟨"w,w,w,w,w->w", fun
       | [.w s, .w e, .w t, .w p, .w m] =>
