@@ -4279,6 +4279,13 @@ mod tests {
         bin(Add, constant(lo), bin(Mul, constant(hi - lo), un(Logistic, input(0))))
     }
 
+    /// `v` without repeated values (bit for bit), so a one-point range counts once.
+    fn distinct(mut v: Vec<f64>) -> Vec<f64> {
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|x, y| x.to_bits() == y.to_bits());
+        v
+    }
+
     /// A quotient of two constants: `scale * (1 + u)` over `1 + 9 * u`, each with a random sign.
     fn constant_quotient(rng: &mut Mt, scales: &[f64]) -> Node {
         let s = *rng.pick(scales);
@@ -4318,6 +4325,7 @@ mod tests {
             };
             let (ra, rb) = (output_range(&a), output_range(&b));
             let (va, vb) = (values_near_ends(&mut rng, ra, 8), values_near_ends(&mut rng, rb, 8));
+            let (va, vb) = (distinct(va), distinct(vb));
             for (k, &op) in ops.iter().enumerate() {
                 let (tree, image) = if op == Div {
                     (bin(op, a.clone(), b.clone()), output_range(&bin(op, input(0), input(0))))
@@ -4402,7 +4410,7 @@ mod tests {
             } else {
                 let f = if i % 3 == 1 { Erf } else { Erfc };
                 let a = if rng.bool(0.5) { argument_near_erf_edges(&mut rng) } else { random_argument(&mut rng) };
-                let values = values_near_ends(&mut rng, output_range(&a), 8);
+                let values = distinct(values_near_ends(&mut rng, output_range(&a), 8));
                 let points = values.into_iter().map(|s| un(f, constant(s))).collect();
                 (un(f, a), points)
             };
