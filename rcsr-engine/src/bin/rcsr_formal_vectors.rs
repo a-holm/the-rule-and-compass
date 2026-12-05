@@ -14,7 +14,8 @@ usage: rcsr-formal-vectors --golden <dir>
 Writes <dir>/<model>.vec for every model with a Lean counterpart under formal/.
 --golden  the deterministic files committed under formal/vectors/golden/
 --bulk    <n> vectors per model from --seed (default 1); <n> at least the directed set of each model
-          a list model of project P3 (settle_slot) writes <n>/64 lines; from <n> = 50000 on they include the cap cases
+          a list model of project P3 (settle_slot, book_totals, book_block_totals, book_band_pass) writes <n>/64 lines;
+          from <n> = 50000 on they include the large cases (the settle cap, books of 8191 to 70000 rows)
 Exit: 0 written; 1 a file could not be written; 2 usage.";
 
 fn write_all(dir: &str, text_of: impl Fn(&str) -> Option<String>) -> ExitCode {

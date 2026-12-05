@@ -19,7 +19,7 @@
 #   time <bin> <checker> <work> <reps> <seed> <count>...   wall seconds and CPU seconds (user plus sys) of the bulk write and the replay
 #   time-table <timing>               medians of the `write` and `replay` lines of `time`
 # A schema build holds every Rust mutant behind `crate::mutant::on(K)`, selected by RCSR_MUT=K. The rows of a seed at
-# one count are the first rows of its file at every larger count (for `settle_slot` only on one side of 50,000; docs, Choice of
+# one count are the first rows of its file at every larger count (for a list model of P3 only on one side of 50,000; docs, Choice of
 # the bulk vector count), so the first differing row of a run at the largest count says which smaller counts catch the
 # mutant, except when the mutant makes the generator fail: the run prints `id seed - FAILED`, and `table` and `summary`
 # count it as caught at row 0 only for a seed with no other line for that id.
@@ -36,6 +36,7 @@ import RcsrCore.TradingGpu.Band
 import RcsrCore.FlatBound.Rows
 import RcsrCore.FlatBound.Settle
 import RcsrCore.FlatBound.Classify
+import RcsrCore.Trading.Book
 import RcsrCore.FlatBound.Interval.Rules
 import RcsrCore.Intervals
 import RcsrCore.Lockbox

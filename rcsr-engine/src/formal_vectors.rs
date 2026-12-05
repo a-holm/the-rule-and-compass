@@ -13,6 +13,7 @@ use crate::flat_bound::rows::{
     Thresholds, CK_ABS, CK_ADD, CK_DIV, CK_EXP, CK_GAUSS, CK_GREATER, CK_IF, CK_LOGISTIC, CK_MAX, CK_MIN, CK_MUL, CK_NEG,
     CK_SQUARE, CK_SUB, CK_TANH, NAN_CERTAIN, NAN_MAYBE, NAN_NO, SLOT_UNDECIDED_CAP,
 };
+use crate::trading::{BandSpec, FitnessBook, FitnessTotals, TradingRows, TradingSpec};
 
 /// Lines of a committed golden file.
 pub const GOLDEN_COUNT: usize = 4096;
@@ -46,6 +47,9 @@ pub const MODELS: &[&str] = &[
     "cpcv_usable",
     "cpcv_slice",
     "settle_slot",
+    "book_totals",
+    "book_block_totals",
+    "book_band_pass",
 ];
 
 mod split;
@@ -70,6 +74,11 @@ impl SplitMix64 {
 
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
+    }
+
+    /// A value in `[0, 1)`.
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
 
@@ -635,6 +644,110 @@ fn settle_slot_lines(want: usize, large: bool, seed: u64) -> Vec<String> {
     lines
 }
 
+/// A training slice of `n` rows in `groups` groups with seeded returns, as a fitness book without mask and
+/// layer and with a score-unit band. `None` when the constructor refuses it (no positive hindsight bound).
+fn fixture_book(rng: &mut SplitMix64, n: usize, groups: usize, blocks: usize, threshold: f64, band: f64, hold: usize) -> Option<FitnessBook> {
+    let per = (n / groups).max(1);
+    let mut rows = TradingRows::default();
+    let mut ret = Vec::with_capacity(n);
+    for i in 0..n {
+        let g = (i / per).min(groups - 1);
+        rows.group.push(g as u64);
+        rows.time.push(1.6e9 + 900.0 * (i - g * per) as f64);
+        ret.push(0.004 * (rng.unit() - 0.5) + 0.003 * (rng.unit() - 0.5));
+    }
+    let spec = TradingSpec { cost_bps: 2.0, min_trades: 0, threshold, band: BandSpec::score(band), min_holding: hold, ..Default::default() };
+    FitnessBook::with_blocks(&crate::data::TradingSlice { rows, ret }, &spec, 900.0, blocks, 1.0).ok()
+}
+
+/// A prediction vector for `book`: scores on the two thresholds, one step next to them, around them and,
+/// when `nonfinite`, some NaN and infinite scores.
+fn fixture_pred(rng: &mut SplitMix64, book: &FitnessBook, band: f64, nonfinite: bool) -> Vec<f64> {
+    let t = book.threshold();
+    let marks = [t + band, t - band, (t + band).next_up(), (t - band).next_down(), (t - band).next_up(), t];
+    (0..book.len())
+        .map(|_| match rng.next() % 16 {
+            0 if nonfinite => [f64::NAN, f64::INFINITY, f64::NEG_INFINITY][rng.below(3)],
+            1..=3 => marks[rng.below(marks.len())],
+            _ => t + (rng.unit() - 0.5) * (4.0 * band + 1.0),
+        })
+        .collect()
+}
+
+fn book_line(book: &FitnessBook, band: f64, per_block: bool, pred: &[f64], totals: &[FitnessTotals]) -> String {
+    line(&[
+        Field::W(book.threshold().to_bits()),
+        Field::W(band.to_bits()),
+        Field::W(book.min_hold() as u64),
+        Field::W(per_block as u64),
+        Field::W(book.blocks() as u64),
+        Field::L(book.excess().iter().map(|e| e.to_bits()).collect()),
+        Field::L(book.flags().iter().map(|&f| f as u64).collect()),
+        Field::L((0..book.len()).map(|i| book.block_of(i) as u64).collect()),
+        Field::L(pred.iter().map(|p| p.to_bits()).collect()),
+        Field::L(totals.iter().map(|t| canon(t.gross)).collect()),
+        Field::L(totals.iter().map(|t| t.flips).collect()),
+        Field::L(totals.iter().map(|t| t.exits).collect()),
+        Field::L(totals.iter().map(|t| t.long_rows).collect()),
+        Field::L(totals.iter().map(|t| t.nonfinite as u64).collect()),
+    ])
+}
+
+/// The `(band, min_hold)` pairs of the directed cases: plain, minimum hold only, band and hold, band only.
+const BOOK_PAIRS: [(f64, usize); 4] = [(0.0, 1), (0.0, 12), (1e-3, 8), (0.25, 1)];
+/// Draws of the returns for one directed or large case before it is left out.
+const BOOK_TRIES: usize = 64;
+
+fn book_lines(model: &str, want: usize, large: bool, seed: u64) -> Vec<String> {
+    let mut rng = SplitMix64(seed);
+    let mut lines = Vec::new();
+    let case = |rng: &mut SplitMix64, n: usize, groups: usize, blocks: usize, pair: (f64, usize), nonfinite: bool| -> Option<String> {
+        let threshold = [0.0, 0.0625, -0.03125][rng.below(3)];
+        let book = fixture_book(rng, n, groups, blocks, threshold, pair.0, pair.1)?;
+        Some(match model {
+            "book_totals" => {
+                let pred = fixture_pred(rng, &book, pair.0, nonfinite);
+                book_line(&book, book.band(), false, &pred, &[book.totals(&pred)])
+            }
+            "book_block_totals" => {
+                let pred = fixture_pred(rng, &book, pair.0, nonfinite);
+                book_line(&book, book.band(), true, &pred, &book.block_totals(&pred))
+            }
+            _ => {
+                // `band_pass` takes its band as an argument: half the cases draw it from three values, one of which can be the book's.
+                let band = if rng.next() % 2 == 0 { pair.0 } else { [0.0, 1e-3, 0.125][rng.below(3)] };
+                let per_block = rng.next() % 2 == 0;
+                let pred = fixture_pred(rng, &book, band, nonfinite);
+                book_line(&book, band, per_block, &pred, &book.band_pass(&pred, band, per_block))
+            }
+        })
+    };
+    for n in [1usize, 2, 31, 32, 33, 40] {
+        for (i, &pair) in BOOK_PAIRS.iter().enumerate() {
+            let (groups, blocks) = (1 + (n > 8) as usize * (i % 3), 1 + (n > 8) as usize * (i % 4));
+            lines.extend((0..BOOK_TRIES).find_map(|_| case(&mut rng, n, groups, blocks, pair, i == 3)));
+        }
+    }
+    if large {
+        // The segment edges, six segments (more than half of the warps) and nine (the warp index wraps).
+        for n in [8_191usize, 8_192, 8_193, 41_060, 70_000, 70_000, 70_000] {
+            for &pair in &BOOK_PAIRS[..3] {
+                lines.extend((0..BOOK_TRIES).find_map(|_| case(&mut rng, n, 8, 8, pair, false)));
+            }
+        }
+    }
+    while lines.len() < want {
+        let n = 1 + rng.below(48);
+        let groups = 1 + rng.below(3.min(n));
+        let blocks = 1 + rng.below(4);
+        let pair = BOOK_PAIRS[rng.below(BOOK_PAIRS.len())];
+        let nonfinite = rng.next() % 4 == 0;
+        lines.extend(case(&mut rng, n, groups, blocks, pair, nonfinite));
+    }
+    lines.truncate(want);
+    lines
+}
+
 /// Rows a file of `model` always holds, whatever the count asked for.
 pub fn directed_len(model: &str) -> Option<usize> {
     let (b, d) = (base_values().len(), directed_values().len());
@@ -648,6 +761,7 @@ pub fn directed_len(model: &str) -> Option<usize> {
         "classify" => Some(13 * 13 * 3 * 6),
         "class_of_value" => Some(d * 6),
         "settle_slot" => Some(21),
+        "book_totals" | "book_block_totals" | "book_band_pass" => Some(24),
         _ => split::directed_len(model),
     }
 }
@@ -662,15 +776,16 @@ pub fn sig(model: &str) -> Option<&'static str> {
         "classify" => Some("w,w,w,w,w->w"),
         "class_of_value" => Some("w,w,w->w"),
         "settle_slot" => Some("w,w,w,[w],[w],[w],[w]->w,[w],[w],[w],w"),
+        "book_totals" | "book_block_totals" | "book_band_pass" => Some("w,w,w,w,w,[w],[w],[w],[w]->[w],[w],[w],[w],[w]"),
         _ => split::sig(model),
     }
 }
 
 /// Vector lines of the file of `model` when `count` vectors are asked for: `count / LIST_SCALE` for a
-/// list model of project P3, whose lines hold whole slots, and `count` for every other model.
+/// list model of project P3, whose lines hold whole slots or books, and `count` for every other model.
 pub fn lines_for(model: &str, count: usize) -> Option<usize> {
     sig(model)?;
-    Some(if matches!(model, "settle_slot") { count / LIST_SCALE } else { count })
+    Some(if matches!(model, "settle_slot" | "book_totals" | "book_block_totals" | "book_band_pass") { count / LIST_SCALE } else { count })
 }
 
 fn word_line(words: &[u64]) -> String {
@@ -723,6 +838,7 @@ pub fn vectors(model: &str, count: usize, seed: u64) -> Option<String> {
         "classify" => classify_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "class_of_value" => class_of_value_rows(count, seed).iter().map(|r| word_line(r)).collect(),
         "settle_slot" => settle_slot_lines(want, large, seed),
+        "book_totals" | "book_block_totals" | "book_band_pass" => book_lines(model, want, large, seed),
         _ => split::lines(model, count, seed)?,
     };
     let mut text = format!("rcsr-vec 1 {model} sig={}\n", sig(model)?);
