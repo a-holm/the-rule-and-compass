@@ -16,7 +16,8 @@ A non-finite value anywhere in a tree makes the candidate infeasible. NaN and in
 | `acosh(a)` | `a >= 1` | NaN. |
 | `atanh(a)` | `abs(a) < 1` | NaN. |
 | `sign(a)` | not NaN | NaN. |
-| `tanh`, `sinh`, `cosh`, `sin`, `cos`, `asinh`, `erf`, `erfc`, `logistic`, `gauss`, `abs`, `neg`, `square`, `cube`, `floor`, `ceil`, `round` | all reals | IEEE: overflow gives `+-inf`, NaN in gives NaN out. |
+| `tanh`, `sinh`, `cosh`, `sin`, `cos`, `asinh`, `logistic`, `gauss`, `abs`, `neg`, `square`, `cube`, `floor`, `ceil`, `round` | all reals | IEEE: overflow gives `+-inf`, NaN in gives NaN out. |
+| `erf(a)`, `erfc(a)` | all reals | `expr::erf` and `expr::erfc`: a series for `a * a < 1.5`, a continued fraction from 1.5. `erf` lies in `[-1, 1]` and `erfc` in `[0, 2]`; `erf(+-inf)` is `+-1`, `erfc(+inf)` is 0 and `erfc(-inf)` is 2; NaN in gives NaN out. Neither is monotone in the last bits: a larger argument can give a smaller `erf` or a larger `erfc`. |
 | `step(a)`, `not(a)` | all reals | `step` is 1 for `a > 0`, else 0. `not` is 1 for `a <= 0`, 0 for `a > 0`, NaN for NaN. |
 | `require(a)`, `constrain(a)` | `a > 0` | NaN. |
 | `between(v, lo, hi)` | `lo <= v <= hi` | NaN. |
