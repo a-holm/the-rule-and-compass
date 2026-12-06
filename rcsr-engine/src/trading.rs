@@ -4604,8 +4604,8 @@ mod fixed_position_tests {
         assert_eq!(fixed_position(&g, &tercile), None);
     }
 
-    /// #1641: the report key is `null` for a tree that equals the threshold on a set of inputs
-    /// of positive measure, and `"long"` for one that touches it at isolated inputs.
+    /// #1641: the report key is `null` for `abs(step(x))` and `abs(floor(x))`, and `"long"` for
+    /// `abs(x)`.
     #[test]
     fn fixed_position_json_is_null_where_the_tree_sits_on_the_threshold_on_a_region() {
         let spec = TradingSpec::default();

@@ -2133,10 +2133,10 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 }
 
 /// #1641: an [`OutputRange`] with three facts. `region`: an operator of
-/// [`takes_a_value_on_a_region`] sits below, so a value of the range may be taken on a set of
-/// inputs of positive measure. `lo_open`, `hi_open`: the end is a limit of the real function and
-/// not a value of it: an infinite end, `gauss` at 0, and the ends that follow them through the
-/// rules of `range_arm`. `classify_range` reads `region` and `lo_open`.
+/// [`takes_a_value_on_a_region`] is among the operators the value is computed from. `lo_open`,
+/// `hi_open`: the end is a limit of the real function and not a value of it: an infinite end,
+/// `gauss` at 0, and the ends that follow them through the rules of `range_arm`.
+/// `classify_range` reads `region` and `lo_open`.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
     range: OutputRange,
@@ -2146,7 +2146,7 @@ struct Bounds {
 }
 
 impl Bounds {
-    /// Closed ends, no operator of [`takes_a_value_on_a_region`] below.
+    /// Closed ends and `region` false.
     fn plain(range: OutputRange) -> Bounds {
         Bounds { range, region: false, lo_open: false, hi_open: false }
     }
@@ -2162,10 +2162,11 @@ impl Bounds {
     }
 }
 
-/// #1641: the operators that can take one value on a set of inputs of positive measure: `step`
-/// and `sign`, the roundings, `min`, `max` and `if`, the comparisons, the logical operators and
-/// the custom slots, whose body may hold one of them. `require`, `constrain` and `between`
-/// return their argument or NaN, so they are not on the list.
+/// #1641: the operators that set `region`: `step` and `sign`, the roundings, `min`, `max` and
+/// `if`, the comparisons, the logical operators and the custom slots, whose body may hold one of
+/// them. `require`, `constrain` and `between` return their argument or NaN, so they are not on
+/// the list. The list is not every operator that takes one value on a set of inputs of positive
+/// measure: `atan2(0, x)` and `mod(1, x)` do, and are not on it.
 fn takes_a_value_on_a_region(op: Op) -> bool {
     use Op::*;
     matches!(
@@ -2509,10 +2510,9 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
 
 /// #848: the position `1[pred > threshold]` that the output range of a tree fixes.
 /// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range starts
-/// above the threshold, or starts on it and no operator of [`takes_a_value_on_a_region`] sits
-/// below it, or its lower end is a limit of the real function. `None`: the range crosses the
-/// threshold, or starts on it and the tree may equal the threshold on a set of inputs of
-/// positive measure. So `abs(x)` and `square(x)` at threshold 0 are `Some(true)`, and
+/// above the threshold, or starts on it and either no operator of [`takes_a_value_on_a_region`]
+/// is among the operators the value is computed from or its lower end is a limit of the real
+/// function. `None` otherwise. So `abs(x)` and `square(x)` at threshold 0 are `Some(true)`, and
 /// `abs(step(x))` and `abs(floor(x))` are `None`.
 pub fn fixed_position(n: &Node, threshold: f64) -> Option<bool> {
     classify_range(range_with(n, false), threshold)
@@ -4635,9 +4635,9 @@ mod tests {
     /// threshold and an input row where it is above it.
     type PlateauRow = (Node, f64, [f64; 2], [f64; 2]);
 
-    /// Trees whose lower range end sits on the threshold and that equal the threshold on a set of
-    /// inputs of positive measure: the 14 rows of #1641, one row for each operator that takes one
-    /// value on such a set, and one row for each range rule that passes the fact up.
+    /// Trees whose lower range end sits on the threshold and that equal the threshold at one input
+    /// row and exceed it at another: the 14 rows of #1641, one row for each operator of
+    /// `takes_a_value_on_a_region`, and one row for each range rule that passes `region` up.
     fn plateau_rows() -> Vec<PlateauRow> {
         use Op::*;
         let (x, y) = (|| input(0), || input(1));
@@ -4660,7 +4660,7 @@ mod tests {
             (un(Cosh, step_x()), 1.0, [-1.0, 0.0], [1.0, 0.0]),
             (un(Exp, un(Abs, step_x())), 1.0, [-1.0, 0.0], [1.0, 0.0]),
             (un(Sign, x()), -1.0, [-1.0, 0.0], [1.0, 0.0]),
-            // One row for each operator that takes one value on a set of inputs of positive measure.
+            // One row for each operator of `takes_a_value_on_a_region`.
             (un(Abs, un(Ceil, x())), 0.0, [-0.5, 0.0], [0.5, 0.0]),
             (un(Abs, un(Round, x())), 0.0, [0.3, 0.0], [1.2, 0.0]),
             (un(Abs, bin(Max, x(), c(0.0))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
@@ -4673,7 +4673,7 @@ mod tests {
             (un(Abs, bin(Xor, x(), y())), 0.0, [1.0, 1.0], [1.0, -1.0]),
             (un(Abs, un(Not, x())), 0.0, [1.0, 0.0], [-1.0, 0.0]),
             (un(Abs, node(If, vec![x(), c(1.0), c(0.0)])), 0.0, [-1.0, 0.0], [1.0, 0.0]),
-            // One row for each range rule that passes the fact up from a plateau below it.
+            // One row for each range rule that passes `region` up.
             (un(Abs, un(Neg, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
             (un(Abs, bin(Add, floor_x(), bin(Mul, y(), c(0.0)))), 0.0, [0.5, 1.0], [1.5, 1.0]),
             (un(Abs, bin(Sub, floor_x(), bin(Mul, y(), c(0.0)))), 0.0, [0.5, 1.0], [1.5, 1.0]),
@@ -4700,10 +4700,9 @@ mod tests {
         ]
     }
 
-    /// #1641: a range whose lower end sits on the threshold is not fixed when an operator that
-    /// takes one value on a set of inputs of positive measure sits below it. Every row has an
-    /// input where the tree equals the threshold and one where it is above it, so the inputs
-    /// decide the position.
+    /// #1641: a range whose lower end sits on the threshold is not fixed when an operator of
+    /// `takes_a_value_on_a_region` sits below it. Every row has an input where the tree equals
+    /// the threshold and one where it is above it, so the inputs decide the position.
     #[test]
     fn fixed_position_plateau_touch_is_not_fixed() {
         let names = ["x".to_string(), "y".to_string()];
@@ -4748,9 +4747,9 @@ mod tests {
         }
     }
 
-    /// #1641: the touching rule stays where no operator that takes one value on a region sits
-    /// below the tree (`abs(x)` is 0 at one input, `require(x)` is `x` or NaN) and where the lower
-    /// end is a limit of the real function (`exp(floor(x))`, `gauss(step(x))`).
+    /// #1641: the touching rule stays where no operator of `takes_a_value_on_a_region` sits below
+    /// the tree (`abs(x)` is 0 at one input, `require(x)` is `x` or NaN) and where the lower end
+    /// is a limit of the real function (`exp(floor(x))`, `gauss(step(x))`).
     #[test]
     fn fixed_position_isolated_touch_stays_fixed() {
         use Op::*;
@@ -4817,8 +4816,34 @@ mod tests {
         assert_eq!((eval(&trees[1], &[0.5, 0.0]), eval(&trees[1], &[0.5, 1.0])), (0.0, 1.0));
     }
 
-    /// #1641: a long claim over a tree that holds an operator constant on a region is strict: no
-    /// finite value on 16 random continuous rows equals the threshold.
+    /// #1641: the flat claim does not read `region`: a range that ends at or below the threshold is
+    /// `Some(false)` where an operator of `takes_a_value_on_a_region` sits below, and the tree is
+    /// at or below the threshold on every probed input.
+    #[test]
+    fn fixed_position_flat_claim_holds_where_a_plateau_sits_below() {
+        use Op::*;
+        let x = || input(0);
+        let rows: Vec<(Node, f64)> = vec![
+            (un(Neg, un(Abs, un(Step, x()))), 0.0),
+            (un(Neg, un(Abs, un(Floor, x()))), 0.0),
+            (un(Neg, un(Square, un(Step, x()))), 0.0),
+            (un(Neg, un(Sqrt, un(Step, x()))), 0.0),
+            (un(Neg, un(Cosh, un(Step, x()))), -1.0),
+        ];
+        let names = ["x".to_string()];
+        for (tree, t) in &rows {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), Some(false), "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, *t), Some(false), "{text}");
+            for v in [-1.0, 0.0, 0.5, 1.5, 2.5] {
+                let value = eval(tree, &[v]);
+                assert!(value <= *t, "{text} is {value} at {v}, above {t}");
+            }
+        }
+    }
+
+    /// #1641: a long claim over a tree that holds `step`, `sign`, a rounding, `min`, `max`, `greater`
+    /// or `less` is strict: no finite value on 16 random continuous rows equals the threshold.
     #[test]
     fn fixed_position_long_claim_is_strict_where_a_region_operator_sits_below() {
         use Op::*;
@@ -4858,8 +4883,8 @@ mod tests {
     }
 
     /// #1641: the three facts of `Bounds`, rule by rule: each end of the range, whether it is a
-    /// limit (`lo_open`, `hi_open`), and whether an operator that can take one value on a region
-    /// sits below (`region`).
+    /// limit (`lo_open`, `hi_open`), and whether an operator of `takes_a_value_on_a_region` is
+    /// among the operators the value is computed from (`region`).
     #[test]
     fn range_flags_table() {
         use Op::*;
