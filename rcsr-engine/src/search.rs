@@ -12815,8 +12815,6 @@ mod tests {
         assert!(fixed_position_rejected_before_fit(&shifted, &no_fit));
     }
 
-    /// #1641: the filter keeps `abs(step(x))` and `abs(floor(x))`, whose position the inputs
-    /// decide, before the fit, at archive admission and with no fit, and still rejects `abs(x)`.
     #[test]
     fn the_filter_keeps_trees_that_sit_on_the_threshold_on_a_region() {
         let s = sample();
