@@ -1898,7 +1898,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_time_round_trips_every_day() {
+    fn parse_time_round_trips_every_day_of_1900_to_2200() {
         let first = crate::ohlcv::days_from_civil(1900, 1, 1);
         let last = crate::ohlcv::days_from_civil(2200, 12, 31);
         let mut days = 0;
@@ -1933,7 +1933,7 @@ mod tests {
     }
 
     #[test]
-    fn lockbox_parse_names_the_flag_text_and_the_reason() {
+    fn lockbox_parse_message_holds_the_text_and_the_reason() {
         let table = [
             ("20300601,20300901", "bad lockbox start '20300601': looks like a compact date; write 2030-06-01, or epoch seconds"),
             ("2030-06-31,2030-09-01", "bad lockbox start '2030-06-31': day 31 is out of range for 2030-06"),

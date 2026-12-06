@@ -1,5 +1,5 @@
-//! #1543: a lock declaration that is not a valid date, or a compact date, is refused with exit 2 by
-//! `--lockbox`, `--locked-test` of `prep`, `rcsr trials` and `--start` of `panel build`.
+//! #1543: `rcsr audit --lockbox`, `rcsr prep --locked-test`, `rcsr panel build --start` and `--end`, and
+//! `rcsr trials --table --locked-test` refuse the invalid values below with exit 2.
 
 #[path = "common/rcsr.rs"]
 mod rcsr_cmd;
@@ -46,7 +46,7 @@ fn daily_csv(dir: &Path) -> String {
 }
 
 #[test]
-fn lockbox_flag_refuses_invalid_dates() {
+fn audit_lockbox_flag_refuses_invalid_dates() {
     let sc = Scratch::new("lockbox-flag");
     let csv = daily_csv(sc.path());
     let audit = |lockbox: &str| rcsr(&["audit", "--data", &csv, "--target", "y", "--time", "t", "--lockbox", lockbox]);
@@ -62,7 +62,7 @@ fn lockbox_flag_refuses_invalid_dates() {
 }
 
 #[test]
-fn locked_test_flag_refuses_invalid_dates() {
+fn prep_locked_test_flag_refuses_invalid_dates() {
     let sc = Scratch::new("locked-test-flag");
     let input = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prep/binance_1m.csv");
     let out = s(&sc.path().join("prep.rcsb"));
@@ -83,23 +83,33 @@ fn locked_test_flag_refuses_invalid_dates() {
     assert!(Path::new(&out).exists() && Path::new(&manifest).exists());
 }
 
+/// A `panel build` with one date flag; the data and membership paths do not exist.
+fn panel_build(dir: &Path, flag: &str, value: &str) -> Output {
+    let (data, membership, out) = (s(&dir.join("absent.rcsb")), s(&dir.join("absent.csv")), s(&dir.join("panel.rcsb")));
+    rcsr(&["panel", "build", "--data", &data, "--membership", &membership, "--out", &out, flag, value])
+}
+
 #[test]
 fn panel_start_refuses_an_invalid_date() {
     let sc = Scratch::new("panel-start");
-    let dir = sc.path();
-    let (data, membership, out) = (s(&dir.join("absent.rcsb")), s(&dir.join("absent.csv")), s(&dir.join("panel.rcsb")));
-    let build = |flag: &str, value: &str| rcsr(&["panel", "build", "--data", &data, "--membership", &membership, "--out", &out, flag, value]);
-    let o = build("--start", "2030-02-30");
+    let o = panel_build(sc.path(), "--start", "2030-02-30");
     assert_eq!(code(&o), 2, "{}", stderr(&o));
     assert!(stderr(&o).contains("--start '2030-02-30': day 30 is out of range"), "{}", stderr(&o));
-    let o = build("--end", "2030-13-01");
-    assert_eq!(code(&o), 2, "{}", stderr(&o));
-    assert!(stderr(&o).contains("--end '2030-13-01': month 13 is out of range"), "{}", stderr(&o));
-    let o = build("--start", "20300601");
+    let o = panel_build(sc.path(), "--start", "20300601");
     assert_eq!(code(&o), 2, "{}", stderr(&o));
     assert!(stderr(&o).contains("--start '20300601': looks like a compact date"), "{}", stderr(&o));
-    let o = build("--start", "2030-02-28");
+    let o = panel_build(sc.path(), "--start", "2030-02-28");
     assert!(!stderr(&o).contains("--start"), "a valid date reached the refusal: {}", stderr(&o));
+}
+
+#[test]
+fn panel_end_refuses_an_invalid_date() {
+    let sc = Scratch::new("panel-end");
+    let o = panel_build(sc.path(), "--end", "2030-13-01");
+    assert_eq!(code(&o), 2, "{}", stderr(&o));
+    assert!(stderr(&o).contains("--end '2030-13-01': month 13 is out of range"), "{}", stderr(&o));
+    let o = panel_build(sc.path(), "--end", "2030-02-28");
+    assert!(!stderr(&o).contains("--end"), "a valid date reached the refusal: {}", stderr(&o));
 }
 
 #[test]
