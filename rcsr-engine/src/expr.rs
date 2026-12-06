@@ -4454,19 +4454,36 @@ mod tests {
     }
 
     /// #1646: an end of an `erf` or `erfc` range at a value the function holds on a whole
-    /// interval stays at that value, and the ends of `erfc` stay inside its image.
+    /// interval stays at that value (`erf` -1, 0 and 1, `erfc` 0, 1 and 2), and the ends of
+    /// both stay inside the image of the function.
     #[test]
     fn erf_and_erfc_ranges_keep_held_values_and_stay_inside_the_image() {
         use Op::*;
         let (x, c) = (|| input(0), constant);
-        assert_eq!([erf(-6.0), erf(6.0), erfc(1e-17)], [-1.0, 1.0, 1.0]);
-        assert!(erfc(1e-16) < 1.0 && erfc(-5.5) < 2.0);
+        assert_eq!([erf(-6.0), erf(6.0), erfc(1e-17), erfc(28.0), erfc(-6.0)], [-1.0, 1.0, 1.0, 0.0, 2.0]);
+        assert!(erf(5.5) < 1.0 && erf(-5.5) > -1.0 && erfc(1e-16) < 1.0 && erfc(-5.5) < 2.0);
         let above = |v: f64| bin(Add, c(v), un(Exp, x()));
-        range_is(&un(Erf, bin(Sub, c(-6.0), un(Exp, x()))), -1.0, -1.0);
+        let below = |v: f64| bin(Sub, c(v), un(Exp, x()));
+        range_is(&un(Erf, below(-6.0)), -1.0, -1.0);
+        range_is(&un(Erf, un(Exp, x())), 0.0, 1.0);
         range_is(&un(Erf, above(6.0)), 1.0, 1.0);
+        range_is(&un(Erfc, above(28.0)), 0.0, 0.0);
         range_is(&un(Erfc, bin(Mul, c(1e-17), un(Logistic, x()))), 1.0, 1.0);
+        range_is(&un(Erfc, below(-6.0)), 2.0, 2.0);
+        range_is(&un(Erf, below(5.5)), -1.0, 1.0);
+        range_is(&un(Erf, above(-5.5)), -1.0, 1.0);
         range_is(&un(Erfc, above(-5.5)), 0.0, 2.0);
         range_is(&un(Erfc, above(1e-16)), 0.0, 1.0);
+    }
+
+    /// #1646: a one-point argument range of `erf` or `erfc` gives the one point the function
+    /// returns, and the corner quotient `inf / inf` of two infinite constants counts as 0.
+    #[test]
+    fn one_point_arguments_give_one_point_ranges_and_inf_over_inf_counts_as_zero() {
+        use Op::*;
+        range_is(&un(Erf, constant(0.5)), erf(0.5), erf(0.5));
+        range_is(&un(Erfc, constant(0.5)), erfc(0.5), erfc(0.5));
+        range_is(&bin(Div, constant(f64::INFINITY), constant(f64::INFINITY)), 0.0, 0.0);
     }
 
     /// #1646: `erfc` rises between two neighbouring arguments near `sqrt(1.5)`, the largest
