@@ -115,9 +115,9 @@
                              search setting, off by default
                              and restores the pre-#76 trajectory exactly
   --reject-fixed-position    under --fitness pnl, reject trees whose long/flat
-                             position cannot depend on the inputs (the exact
-                             output range does not cross --threshold, for
-                             example gauss(c * x) at threshold 0) before the
+                             position cannot depend on the inputs (the output
+                             range does not cross --threshold, for example
+                             gauss(c * x) at threshold 0) before the
                              constant fit, and keep them off the front. Before
                              the fit every constant counts as free, so c + abs(x)
                              goes to the fit (#848). With --objective it also

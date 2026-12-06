@@ -6758,8 +6758,8 @@ fn fixed_position_filter(cfg: &Config, nvars: usize) -> bool {
     cfg.reject_fixed_position && nvars > 0 && cfg.fitness.book().is_some()
 }
 
-/// #848: whether `t` holds one position on every input in exact arithmetic
-/// under the book's threshold.
+/// #848: whether the output range of `t` fixes a position under the book's
+/// threshold.
 fn fixed_position_rejected(t: &Node, cfg: &Config) -> bool {
     cfg.fitness.book().is_some_and(|b| expr::fixed_position(t, b.threshold()).is_some())
 }

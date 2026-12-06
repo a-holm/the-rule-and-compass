@@ -2116,8 +2116,8 @@ pub fn row_dependent(n: &Node) -> bool {
     }
 }
 
-/// #848: the closed interval holding every finite value `eval` gives for a tree over all
-/// real inputs (`lo` and `hi` may be infinite).
+/// #848: a closed interval for the output of a tree over all real inputs (`lo` and `hi` may
+/// be infinite).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutputRange {
     pub lo: f64,
@@ -2238,8 +2238,8 @@ fn atanh_bound(v: f64, step: fn(f64) -> f64) -> f64 {
 }
 
 /// #848: range of `n` over all real inputs. One visit per node. An operator with no
-/// rule returns the whole real line, so the range only claims what it proves.
-/// Aggregates and meta operators are constants of the training sample.
+/// rule returns the whole real line. Aggregates and meta operators are constants of the
+/// training sample.
 pub fn output_range(n: &Node) -> OutputRange {
     range_with(n, false)
 }
@@ -2383,12 +2383,11 @@ fn range_with(n: &Node, free: bool) -> OutputRange {
     }
 }
 
-/// #848: the one position a tree takes under the long/flat rule
-/// `1[pred > threshold]` on every real input, when it has one in exact
-/// arithmetic. `Some(true)`: long on every input, or on all but the inputs
-/// that hit the threshold exactly. `Some(false)`: flat on every input. `None`:
-/// the inputs decide. A range that touches the threshold counts as fixed, so
-/// `abs(x)` and `square(x)` at threshold 0 are `Some(true)`.
+/// #848: the position `1[pred > threshold]` that the output range of a tree fixes.
+/// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range
+/// starts at or above the threshold and ends above it. `None`: the range crosses the
+/// threshold. A range that touches the threshold counts as fixed, so `abs(x)` and
+/// `square(x)` at threshold 0 are `Some(true)`.
 pub fn fixed_position(n: &Node, threshold: f64) -> Option<bool> {
     classify_range(output_range(n), threshold)
 }
@@ -3839,7 +3838,7 @@ mod tests {
         );
     }
 
-    /// #848: exact ranges of the operator table and the position they fix.
+    /// #848: the range of each operator in the table, end by end, and the position it fixes.
     #[test]
     fn output_range_table() {
         use Op::*;
@@ -4382,9 +4381,10 @@ mod tests {
         assert_ne!(fixed_position(&tree, 0.5), Some(false));
     }
 
-    /// #1646: the arms that read a child range hold every finite value over a `Div`, `erf` or
-    /// `erfc` child: a quotient of two constants up to about 2e14, and `erf` or `erfc` of a
-    /// constant or of a random argument. `fixed_position` claims no position that a value
+    /// #1646: for `op(child)` with `op` in `sinh`, `asinh`, `atanh`, `acosh`, `ln`, `sin`, `cos`,
+    /// `exp` and `tanh`, and `child` a quotient of two constants up to about 2e14 or `erf` or
+    /// `erfc` of a constant or of a random argument, every finite `eval` value the test draws
+    /// lies inside the range of `op(child)`. `fixed_position` claims no position that a value
     /// contradicts.
     #[test]
     fn output_range_holds_over_div_erf_and_erfc_children() {
@@ -4451,5 +4451,39 @@ mod tests {
         for (k, op) in ops.iter().enumerate() {
             assert!(finite[k] >= 10_000, "{op:?}: only {} finite values", finite[k]);
         }
+    }
+
+    /// #1646: an end of an `erf` or `erfc` range at a value the function holds on a whole
+    /// interval stays at that value, and the ends of `erfc` stay inside its image.
+    #[test]
+    fn erf_and_erfc_ranges_keep_held_values_and_stay_inside_the_image() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        assert_eq!([erf(-6.0), erf(6.0), erfc(1e-17)], [-1.0, 1.0, 1.0]);
+        assert!(erfc(1e-16) < 1.0 && erfc(-5.5) < 2.0);
+        let above = |v: f64| bin(Add, c(v), un(Exp, x()));
+        range_is(&un(Erf, bin(Sub, c(-6.0), un(Exp, x()))), -1.0, -1.0);
+        range_is(&un(Erf, above(6.0)), 1.0, 1.0);
+        range_is(&un(Erfc, bin(Mul, c(1e-17), un(Logistic, x()))), 1.0, 1.0);
+        range_is(&un(Erfc, above(-5.5)), 0.0, 2.0);
+        range_is(&un(Erfc, above(1e-16)), 0.0, 1.0);
+    }
+
+    /// #1646: `erfc` rises between two neighbouring arguments near `sqrt(1.5)`, the largest
+    /// step of a scan there. The range over the two arguments holds both values, and the margin
+    /// of an `erf` or `erfc` range is at least 1.7 times the step.
+    #[test]
+    fn erfc_range_margin_covers_the_rise_between_neighbouring_arguments() {
+        use Op::*;
+        let lower = f64::from_bits(0x3ff3_988e_2262_bffa);
+        let upper = lower.next_up();
+        let (low, high) = (erfc(lower), erfc(upper));
+        assert!(low < high);
+        let step = (high - low) / low;
+        assert!(ERF_RANGE_MARGIN >= 1.7 * step, "margin {ERF_RANGE_MARGIN:e} against a step of {step:e}");
+        let argument = bin(Add, constant(lower), bin(Mul, constant(upper - lower), un(Logistic, input(0))));
+        range_is(&argument, lower, upper);
+        let r = output_range(&un(Erfc, argument));
+        assert!(r.lo <= low && high <= r.hi, "{r:?} misses {low:e} or {high:e}");
     }
 }
