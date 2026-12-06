@@ -1,4 +1,8 @@
-//! #1651: the one place a test writes a stub program.
+//! #1651: the one place a test writes a stub program. `exec` of a file fails with ETXTBSY while any
+//! process holds a write descriptor on it, and a child that another test thread forks keeps a copy of
+//! every descriptor open at that moment until it execs. A stub therefore runs as `/bin/sh <script>`:
+//! the test process never execs a file it wrote. `tests/rcsr_command_lint.rs` refuses a mode change
+//! or a shebang literal in any other test file.
 #![allow(dead_code)]
 
 use std::io;
@@ -24,7 +28,6 @@ impl Stub {
         std::fs::create_dir(&dir).expect("create the stub directory");
         let script = dir.join("stub.sh");
         std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).expect("write the stub script");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("make the stub executable");
         Stub { dir, script }
     }
 
@@ -32,12 +35,16 @@ impl Stub {
         &self.script
     }
 
-    /// The command that runs the script as a program.
+    /// The command that runs the script: `/bin/sh <script>`. The path is absolute, so a test that
+    /// changes `PATH` cannot redirect it.
     pub fn command(&self) -> Command {
-        Command::new(&self.script)
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg(&self.script);
+        cmd
     }
 
-    /// Makes the script executable and execs it.
+    /// Makes the script executable and execs it. Only `a_stub_runs_while_another_thread_holds_a_forked_child`
+    /// in `child_cuda_guard.rs` calls this, to show the failure that `command` avoids.
     pub fn exec_directly(&self) -> io::Result<Output> {
         std::fs::set_permissions(&self.script, std::fs::Permissions::from_mode(0o755)).expect("make the stub executable");
         Command::new(&self.script).output()
