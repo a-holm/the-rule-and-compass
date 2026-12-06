@@ -2133,10 +2133,11 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 }
 
 /// #1641: an [`OutputRange`] with three facts. `region`: an operator of
-/// [`takes_a_value_on_a_region`] is among the operators the value is computed from. `lo_open`,
-/// `hi_open`: the end is a limit of the real function and not a value of it: an infinite end,
-/// `gauss` at 0, `logistic` at 0 and 1, and the ends that follow them through the rules of
-/// `range_arm`. `classify_range` reads `region` and `lo_open`.
+/// [`takes_a_value_on_a_region`], or an `exp` with a finite argument end above 700, is among the
+/// operators the value is computed from. `lo_open`, `hi_open`: the end is a limit of the real
+/// function and not a value of it: an infinite end, `gauss` at 0, `logistic` at 0 and 1, and the
+/// ends that follow them through the rules of `range_arm`. `classify_range` reads `region` and
+/// `lo_open`.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
     range: OutputRange,
@@ -2327,9 +2328,13 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             let a = k(0);
             Bounds { range: range_of(-a.range.hi, -a.range.lo), lo_open: a.hi_open, hi_open: a.lo_open, ..a }
         }
+        // `eval` gives `+inf` above 700. A finite argument end above 700 sets `region`; an
+        // infinite end does not.
         Exp => {
             let a = k(0);
-            a.with_range(range_of(a.range.lo.exp(), a.range.hi.exp()))
+            let at = |v: f64| if v > 700.0 { f64::INFINITY } else { v.exp() };
+            let cut = a.range.hi > 700.0 && a.range.hi.is_finite();
+            Bounds { range: range_of(at(a.range.lo), at(a.range.hi)), region: a.region || cut, ..a }
         }
         Gauss => {
             let a = k(0);
@@ -2508,8 +2513,8 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
 /// #848: the position `1[pred > threshold]` that the output range of a tree fixes.
 /// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range starts
 /// above the threshold, or starts on it, ends above it, and either no operator of
-/// [`takes_a_value_on_a_region`] is among the operators the value is computed from or its lower
-/// end is a limit of the real function. `None` otherwise. A range that starts on the threshold
+/// [`takes_a_value_on_a_region`] and no `exp` with a finite argument end above 700 is among the
+/// operators the value is computed from or its lower end is a limit of the real function. `None` otherwise. A range that starts on the threshold
 /// is long only when the tree is taken to equal the threshold on a set of inputs of measure zero:
 /// a convention, not a guarantee. So `abs(x)` and `square(x)` at threshold 0 are `Some(true)`,
 /// and `abs(step(x))` and `abs(floor(x))` are `None`.
@@ -4658,9 +4663,9 @@ mod tests {
         assert_eq!(fixed_position(&tree, 0.0), None);
     }
 
-    /// #1648: the flags of `exp` where its argument range has an end at 700, just above it, far
-    /// above it or infinite, and of the parents that read the cut: a finite argument end above
-    /// 700 sets `region`, an infinite one does not.
+    /// #1648: the range and flags of `exp` where its argument range has an end at 700, above it
+    /// or infinite, and of a sum, a quotient and a negation over `exp(700.5)`. A finite argument
+    /// end above 700 sets `region`; an infinite end does not.
     #[test]
     fn exp_range_flags_at_the_edges_of_the_cut() {
         use Op::*;
@@ -4702,9 +4707,9 @@ mod tests {
         assert_eq!(eval(&rows[9].0, &[]), 0.0);
     }
 
-    /// #1648: an argument tree whose range has an end near 699, 700, 700.5, 709.78 or 710: a
-    /// point, a closed interval, a half-line or the line. Each finite end is one of those values,
-    /// one of them moved by up to 8 ulps, or a random value between 698 and 711.
+    /// #1648: an argument tree whose range is a point, a closed interval or a half-line. Each
+    /// finite end is 699, 700, 700.5, 709.78 or 710, one of those moved by up to 8 ulps, or a
+    /// random value between 698 and 711.
     fn exp_cut_argument(rng: &mut Mt) -> Node {
         use Op::*;
         let edges = [699.0, 700.0, 700.5, 709.78, 710.0];
@@ -4734,13 +4739,13 @@ mod tests {
         }
     }
 
-    /// #1648: every finite `eval` value of `exp(a)`, `1 / exp(a)` and `1 / (exp(a) + 1)` lies
-    /// inside the output range, for values of `a` inside its range: each finite end, the 8
-    /// values next to it and random values. `fixed_position` at 0, `1e-304`, `1e-300` and
-    /// `1e300` claims no side that a value contradicts, and where it says long at 0 over an
-    /// argument range with two finite ends, every finite value is above 0.
+    /// #1648: each finite `eval` value drawn for `exp(a)`, `1 / exp(a)` and `1 / (exp(a) + 1)`
+    /// lies inside the output range. The values of `a` lie inside its range: each finite end,
+    /// the 8 values next to it and random values. `fixed_position` at 0, `1e-304`, `1e-300` and
+    /// `1e300` claims no side that a drawn value contradicts, and where it says long at 0 over an
+    /// argument range with two finite ends, each drawn finite value is above 0.
     #[test]
-    fn output_range_holds_every_finite_value_of_exp_and_its_reciprocals_across_the_cut_at_700() {
+    fn output_range_holds_the_drawn_finite_values_of_exp_and_its_reciprocals_across_the_cut_at_700() {
         use Op::*;
         type Shape = fn(Node) -> Node;
         let shapes: [(&str, Shape); 3] = [
