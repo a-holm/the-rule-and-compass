@@ -2132,11 +2132,11 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
     OutputRange { lo, hi }
 }
 
-/// #1641: an [`OutputRange`] with the two facts `classify_range` reads where the lower end sits
-/// on the threshold. `region`: an operator of [`takes_a_value_on_a_region`] sits below, so a
-/// value of the range may be taken on a set of inputs of positive measure. `lo_open`, `hi_open`:
-/// the end is a limit of the real function and not a value of it: an infinite end, `gauss` at 0,
-/// and the ends that follow them through the rules of `range_arm`.
+/// #1641: an [`OutputRange`] with three facts. `region`: an operator of
+/// [`takes_a_value_on_a_region`] sits below, so a value of the range may be taken on a set of
+/// inputs of positive measure. `lo_open`, `hi_open`: the end is a limit of the real function and
+/// not a value of it: an infinite end, `gauss` at 0, and the ends that follow them through the
+/// rules of `range_arm`. `classify_range` reads `region` and `lo_open`.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
     range: OutputRange,
@@ -2164,7 +2164,7 @@ impl Bounds {
 
 /// #1641: the operators that can take one value on a set of inputs of positive measure: `step`
 /// and `sign`, the roundings, `min`, `max` and `if`, the comparisons, the logical operators and
-/// the custom slots (a block body may hold any of them). `require`, `constrain` and `between`
+/// the custom slots, whose body may hold one of them. `require`, `constrain` and `between`
 /// return their argument or NaN, so they are not on the list.
 fn takes_a_value_on_a_region(op: Op) -> bool {
     use Op::*;
@@ -4729,7 +4729,7 @@ mod tests {
     }
 
     /// #1641: a call of a user-defined block counts as a plateau in each of the four slots,
-    /// because the body may hold any operator.
+    /// because the body may hold a plateau operator (here `floor`).
     #[test]
     fn fixed_position_custom_call_counts_as_a_plateau() {
         let names = ["x".to_string()];
@@ -4748,9 +4748,9 @@ mod tests {
         }
     }
 
-    /// #1641: the touching rule stays for a lower end that no input takes, and for operators
-    /// that do not hold one value on a region: `abs(x)` is 0 at one input, `exp(floor(x))` is
-    /// above 0 everywhere, `require(x)` is `x` where it is finite.
+    /// #1641: the touching rule stays where no operator that takes one value on a region sits
+    /// below the tree (`abs(x)` is 0 at one input, `require(x)` is `x` or NaN) and where the lower
+    /// end is a limit of the real function (`exp(floor(x))`, `gauss(step(x))`).
     #[test]
     fn fixed_position_isolated_touch_stays_fixed() {
         use Op::*;
@@ -4763,8 +4763,7 @@ mod tests {
             un(Abs, un(Exp, x())),
             un(Gauss, un(Step, x())),
             un(Exp, un(Floor, x())),
-            // Operators that are not constant on a region: the value is the argument or an
-            // analytic function of the arguments wherever it is finite.
+            // Operators outside `takes_a_value_on_a_region`, with variable operands.
             un(Abs, un(Require, x())),
             un(Abs, un(Constrain, x())),
             un(Abs, node(Between, vec![x(), y(), z()])),
@@ -4801,8 +4800,8 @@ mod tests {
     }
 
     /// #1641: where the rule cannot tell a plateau from a single input it answers `None`: a lost
-    /// rejection, never a wrong one. `abs(sign(x))` is 0 only at `x = 0`, and `abs(floor(x) + y)`
-    /// is 0 only where `y = -floor(x)`.
+    /// rejection, never a wrong one. `abs(sign(x))` is 0 at `x = 0` and 1 at `x = 0.5` and `x = -0.5`,
+    /// and `abs(floor(x) + y)` is 0 at `[0.5, 0]` and 1 at `[0.5, 1]`.
     #[test]
     fn fixed_position_plateau_rule_loses_rejections_not_correctness() {
         use Op::*;
@@ -4814,12 +4813,12 @@ mod tests {
             assert_eq!(fixed_position_for_any_constants(tree, 0.0), None, "{text}");
         }
         assert_eq!(eval(&trees[0], &[0.0, 0.0]), 0.0);
-        assert!(eval(&trees[0], &[0.5, 0.0]) > 0.0 && eval(&trees[0], &[-0.5, 0.0]) > 0.0);
+        assert_eq!((eval(&trees[0], &[0.5, 0.0]), eval(&trees[0], &[-0.5, 0.0])), (1.0, 1.0));
+        assert_eq!((eval(&trees[1], &[0.5, 0.0]), eval(&trees[1], &[0.5, 1.0])), (0.0, 1.0));
     }
 
     /// #1641: a long claim over a tree that holds an operator constant on a region is strict: no
-    /// finite value on random continuous rows equals the threshold. The operators cannot reach
-    /// the threshold through underflow on these rows.
+    /// finite value on 16 random continuous rows equals the threshold.
     #[test]
     fn fixed_position_long_claim_is_strict_where_a_region_operator_sits_below() {
         use Op::*;
@@ -4857,6 +4856,7 @@ mod tests {
         assert!(broken == 0, "{broken} of {seen} long claims have a value on the threshold: {bad:#?}");
         assert!(seen >= 100, "only {seen} long claims over a tree with a region operator");
     }
+
     /// #1641: the three facts of `Bounds`, rule by rule: each end of the range, whether it is a
     /// limit (`lo_open`, `hi_open`), and whether an operator that can take one value on a region
     /// sits below (`region`).
