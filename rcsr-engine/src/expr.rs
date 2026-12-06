@@ -4823,7 +4823,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees() {
+    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator() {
         use Op::*;
         let ops = [
             Add, Sub, Mul, Neg, Abs, Square, Tanh, Erf, Sqrt, Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less,
