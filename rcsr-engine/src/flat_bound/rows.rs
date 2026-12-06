@@ -595,8 +595,9 @@ pub fn settle_slot(
 /// rows than the list holds is `Unsettled`; otherwise each listed row is resolved with `eval_row` (the CPU
 /// scalar evaluator) and its bits are set, and a patched row that is not finite makes the slot `Inf`.
 ///
-/// A plane whose length is not `rows.div_ceil(32)` or a listed row `>= rows` breaks the contract of the
-/// kernel: the slot is `Unsettled` (the full CPU pass) and no bit is written.
+/// The tests run in the order flag, cap, contract. With the flag clear and the count within the cap, a plane
+/// whose length is not `rows.div_ceil(32)` or a listed row `>= rows` breaks the contract of the kernel: the
+/// slot is `Unsettled` (the full CPU pass) and no bit is written.
 #[allow(clippy::too_many_arguments)]
 pub fn patch_device_slot(
     nonfinite: bool,
@@ -709,7 +710,7 @@ mod tests {
     }
 
     /// The device result the kernel contract describes for rows of class `classes`: the non-finite flag,
-    /// the undecided count and list (ascending), and the planes with the decided bits only.
+    /// the undecided count and list, and the planes with the decided bits only.
     fn device_result(classes: &[RowClass]) -> (bool, usize, Vec<u32>, Vec<u32>, Vec<u32>) {
         let words = classes.len().div_ceil(32);
         let (mut enter, mut stay) = (vec![0u32; words], vec![0u32; words]);
@@ -734,8 +735,6 @@ mod tests {
     fn patch_device_slot_equals_settle_slot() {
         use crate::expr::{input, node};
         let words = compile_check_program(&node(Op::Exp, vec![input(0)]), 1).expect("exp(x0) has a check program");
-        // Per row: far below both thresholds, between them, far above, at the enter threshold, at the stay
-        // threshold, NaN, +inf.
         let column = |stay_x: f64, kinds: &[u8]| -> Vec<f64> {
             kinds.iter().map(|k| [-3.0, 0.75, 4.0, 1.0, stay_x, f64::NAN, f64::INFINITY][*k as usize]).collect()
         };
@@ -821,8 +820,10 @@ mod tests {
         assert_eq!(calls, 2);
         assert_eq!(e, vec![(1 << 7) | (1 << 3), 1 << 3]);
         assert_eq!(s, vec![(1 << 7) | (1 << 8) | (1 << 3), 1 << 3]);
-        let breaches: [(&str, Vec<u32>, Vec<u32>, Vec<u32>); 7] = [
+        let breaches: [(&str, Vec<u32>, Vec<u32>, Vec<u32>); 9] = [
             ("a listed row equal to rows", vec![3, 40], enter.clone(), stay.clone()),
+            ("a listed row equal to rows before a valid row", vec![40, 3], enter.clone(), stay.clone()),
+            ("a listed row past rows between valid rows", vec![3, 71, 5], enter.clone(), stay.clone()),
             ("a listed row equal to rows + 31", vec![71], enter.clone(), stay.clone()),
             ("a listed row u32::MAX", vec![u32::MAX], enter.clone(), stay.clone()),
             ("an enter plane with one word more", vec![3], vec![enter[0], 0, 0], stay.clone()),
@@ -867,5 +868,11 @@ mod tests {
         assert_eq!(state, SlotState::Unsettled);
         assert_eq!(calls, 0);
         assert_eq!((ones(&e), ones(&s)), (0, 0));
+        let mut calls = 0;
+        let (state, e, s) = patch_device_slot(true, SLOT_UNDECIDED_CAP + 1, &list, vec![0; words], vec![0; words], rows, t, |_| {
+            calls += 1;
+            3.0
+        });
+        assert_eq!((state, calls, ones(&e), ones(&s)), (SlotState::Inf, 0, 0, 0), "the flag is tested before the cap");
     }
 }
