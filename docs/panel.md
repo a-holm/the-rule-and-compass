@@ -359,7 +359,7 @@ evaluate:
 |---|---|
 | `rcsr run` (default search) | the actual train rows **and** the actual test rows after the split |
 | `rcsr walkforward` | every window's `train_start..train_end` **and** `test_start..test_end` |
-| `rcsr panel build --start/--end` | the explicit output range (a full build is provenance and is allowed) |
+| `rcsr panel build --start/--end` | the explicit output range (a full build is provenance and is allowed); both take the forms of `--locked-test` and an invalid value exits 2 |
 | `rcsr --cv` (cross-validation) | any table row in 2026H2, because folds are not the split |
 | `rcsr prep --label` | labelled rows in the output |
 | `rcsr panel audit` / `rcsr audit` | read-only: the `lockbox` coverage block is reported, never scored |
@@ -371,7 +371,10 @@ validator or runner:
    `--lockbox` of a runner), else the range in the store's sidecar, manifest or
    schema (`locked_test`, plus `locked_test_also`). It replaces the 2026H2
    literal. A `--retired` record that covers the protocol default drops the
-   default from the guard; the 2026H2 literal is not added.
+   default from the guard; the 2026H2 literal is not added. START and END are
+   epoch seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible date or
+   clock, another form, or an 8-digit compact date such as 20300601 is refused
+   (exit 2).
 2. The 2026H2 literal `[2026-07-01, 2027-01-01)` only for undeclared data, the
    protocol default and `--lockbox none`. Its refusal text and exit code are unchanged.
 

@@ -586,7 +586,11 @@ DATA PREPARATION (all opt-in; defaults reproduce a plain mean/std run):
                              the ledger it names is re-hashed (mismatch: exit 3); a --lockbox
                              range overlapping it is refused (exit 2)
   --lockbox <START,END|none>
-                             locked test (UTC, half-open). Order: this flag, the range
+                             locked test (UTC, half-open). START and END are epoch
+                             seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible
+                             date or clock, another form, or an 8-digit compact date such
+                             as 20300601 is refused (exit 2).
+                             Order: this flag, the range
                              declared with the data (<data>.manifest.json, .schema.json,
                              .enrich.json or <csv>.lockbox.json), else the protocol
                              default 2025-07-01,2026-07-01. On undeclared data the flag adds to the default. A flag that does not cover
@@ -12294,7 +12298,11 @@ OPTIONS:
                              the ledger it names is re-hashed (mismatch: exit 3); a --lockbox
                              range overlapping it is refused (exit 2)
   --lockbox <START,END|none>
-                             locked test, UTC half-open. Order: this flag, the range
+                             locked test, UTC half-open. START and END are epoch
+                             seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible
+                             date or clock, another form, or an 8-digit compact date such
+                             as 20300601 is refused (exit 2).
+                             Order: this flag, the range
                              declared with --data (store manifest, schema or sidecar),
                              else the protocol default 2025-07-01,2026-07-01. On undeclared
                              data a flag adds to the default. A flag

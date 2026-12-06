@@ -71,8 +71,8 @@ impl Lockbox {
         let (a, b) = s
             .split_once(',')
             .ok_or_else(|| format!("lockbox '{}' must be START,END", s))?;
-        let start = parse_time(a.trim()).ok_or_else(|| format!("bad lockbox start '{}'", a))?;
-        let end = parse_time(b.trim()).ok_or_else(|| format!("bad lockbox end '{}'", b))?;
+        let start = parse_time_checked(a.trim()).map_err(|e| format!("bad lockbox start '{}': {}", a, e))?;
+        let end = parse_time_checked(b.trim()).map_err(|e| format!("bad lockbox end '{}': {}", b, e))?;
         if end <= start {
             return Err("lockbox end must be after start".to_string());
         }
@@ -1244,29 +1244,78 @@ pub fn insert_embargo(text: &str, embargo: &str) -> String {
     out
 }
 
-/// Parse epoch seconds or `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM:SS` (UTC).
-pub fn parse_time(s: &str) -> Option<i64> {
-    if let Ok(v) = s.parse::<i64>() {
-        return Some(v);
-    }
-    let s = s.trim_end_matches('Z');
-    let (date, time) = match s.split_once('T') {
-        Some((d, t)) => (d, t),
-        None => (s, "00:00:00"),
-    };
-    let mut d = date.split('-');
-    let y: i32 = d.next()?.parse().ok()?;
-    let m: u32 = d.next()?.parse().ok()?;
-    let day: u32 = d.next()?.parse().ok()?;
-    let mut t = time.split(':');
-    let h: i64 = t.next().unwrap_or("0").parse().ok()?;
-    let mi: i64 = t.next().unwrap_or("0").parse().ok()?;
-    let sec: i64 = t.next().unwrap_or("0").parse().ok()?;
-    Some(crate::ohlcv::days_from_civil(y, m, day) * 86_400 + h * 3_600 + mi * 60 + sec)
+const TIME_FORM: &str = "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS";
+
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn two_digits(s: &str) -> Option<u32> {
+    if s.len() == 2 && all_digits(s) {
+        s.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// The date of an unsigned 8-digit text `YYYYMMDD` that names an existing day of the years 1900 to 2200.
+fn compact_date(s: &str) -> Option<(i32, u32, u32)> {
+    if s.len() != 8 || !all_digits(s) {
+        return None;
+    }
+    let (y, m, d) = (s[..4].parse::<i32>().ok()?, s[4..6].parse::<u32>().ok()?, s[6..].parse::<u32>().ok()?);
+    let exists = (1..=12).contains(&m) && (1..=crate::ohlcv::days_in_month(y, m)).contains(&d);
+    ((1900..=2200).contains(&y) && exists).then_some((y, m, d))
+}
+
+/// Parse epoch seconds or `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM:SS` with an optional final `Z` (UTC).
+pub fn parse_time(s: &str) -> Option<i64> {
+    parse_time_checked(s).ok()
+}
+
+/// [`parse_time`] with the reason a text is refused.
 pub fn parse_time_checked(s: &str) -> Result<i64, String> {
-    parse_time(s).ok_or_else(|| "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS".to_string())
+    if all_digits(s) || s.strip_prefix('-').is_some_and(all_digits) {
+        if let Some((y, m, d)) = compact_date(s) {
+            return Err(format!("looks like a compact date; write {y:04}-{m:02}-{d:02}, or epoch seconds"));
+        }
+        return s.parse().map_err(|_| "epoch seconds out of range".to_string());
+    }
+    let s = s.strip_suffix('Z').unwrap_or(s);
+    let (date, clock) = match s.split_once('T') {
+        Some((date, clock)) => (date, Some(clock)),
+        None => (s, None),
+    };
+    let d: Vec<&str> = date.split('-').collect();
+    if d.len() != 3 || d[0].len() != 4 || !all_digits(d[0]) {
+        return Err(TIME_FORM.to_string());
+    }
+    let y: i32 = d[0].parse().map_err(|_| TIME_FORM.to_string())?;
+    let m = two_digits(d[1]).ok_or_else(|| TIME_FORM.to_string())?;
+    let day = two_digits(d[2]).ok_or_else(|| TIME_FORM.to_string())?;
+    let (h, mi, sec) = match clock {
+        None => (0, 0, 0),
+        Some(clock) => {
+            let c: Vec<&str> = clock.split(':').collect();
+            if c.len() != 3 {
+                return Err(TIME_FORM.to_string());
+            }
+            let field = |x: &str| two_digits(x).ok_or_else(|| TIME_FORM.to_string());
+            (field(c[0])?, field(c[1])?, field(c[2])?)
+        }
+    };
+    if !(1..=12).contains(&m) {
+        return Err(format!("month {m} is out of range"));
+    }
+    if day < 1 || day > crate::ohlcv::days_in_month(y, m) {
+        return Err(format!("day {day} is out of range for {y:04}-{m:02}"));
+    }
+    for (name, v, max) in [("hour", h, 23), ("minute", mi, 59), ("second", sec, 59)] {
+        if v > max {
+            return Err(format!("{name} {v} is out of range"));
+        }
+    }
+    Ok(crate::ohlcv::days_from_civil(y, m, day) * 86_400 + i64::from(h) * 3_600 + i64::from(mi) * 60 + i64::from(sec))
 }
 
 /// Whether a numeric time range is plausible Unix seconds (2000..2100). This

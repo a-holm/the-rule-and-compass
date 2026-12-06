@@ -2309,7 +2309,11 @@ TRANSFORMS:
   --allow-lockbox         permit labelled rows in the guarded box: --locked-test, else 2026H2 for undeclared data (final test only)
   --locked-test START,END|none
                           protocol locked test written to <out>.manifest.json; a
-                          rebuild of a declared output must repeat it (exit 2)
+                          rebuild of a declared output must repeat it (exit 2).
+                          START and END are epoch seconds or
+                          `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible date or
+                          clock, another form, or an 8-digit compact date such as
+                          20300601 is refused (exit 2)
 
 FEATURES (explicit names):
   ret1 ret5 ma20_ratio ma60_ratio bb20_z atr14 natr14 rsi14 adx14 di_plus
