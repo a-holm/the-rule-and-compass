@@ -607,6 +607,7 @@ Fallback and the flags:
 * `RCSR_GPU=0` makes a CUDA build behave as if no device were present, which is
   how the fallback test runs on a machine that has one.
   Tests build their `rcsr` and `rcsr-bench` children through `rcsr-engine/tests/common/rcsr.rs`: `rcsr()` sets `RCSR_GPU=0`, so the child makes no CUDA call, and `rcsr_on_device()` keeps the environment for a test whose purpose is the device (`rcsr_for(args)` picks by the device flags `--gpu`, `--dispatch`, `--batch-pnl`, `--device-pnl`, `--gpu-memory`). `tests/rcsr_command_lint.rs` fails on any other use of `CARGO_BIN_EXE_rcsr` or `CARGO_BIN_EXE_rcsr-bench` in `tests/`.
+  A test that needs a stub program writes it through `rcsr-engine/tests/common/stub.rs`: `Stub::command()` runs the script as `/bin/sh <script>`. `tests/rcsr_command_lint.rs` fails on `set_permissions`, `PermissionsExt`, `OpenOptionsExt`, `from_mode(0o7` or a `"#!/` literal in any file of `tests/` other than `common/stub.rs`, `protocol.rs` (the mode of a directory) and the lint itself.
 * Any CUDA error during a batch prints the same `# gpu: unavailable (...)`
   note and disables the GPU for the rest of the run. There is no panic and no
   stale result: every candidate that was still pending when the failing stage
