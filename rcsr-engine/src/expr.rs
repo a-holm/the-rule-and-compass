@@ -4006,7 +4006,7 @@ mod tests {
             (bin(Mul, un(Gauss, x()), un(Gauss, y())), 0.0, 1.0, Some(true)),
             (bin(Mul, un(Exp, x()), c(-1.0)), -inf, 0.0, Some(false)),
             (bin(Sub, un(Gauss, x()), un(Gauss, y())), -1.0, 1.0, None),
-            (bin(Sub, x(), x()), -inf, inf, None),
+            (bin(Sub, x(), x()), 0.0, 0.0, Some(false)),
             (un(Cube, c(-2.0)), -8.0, -8.0, Some(false)),
             (un(Cube, un(Exp, x())), 0.0, inf, Some(true)),
             (un(Cosh, x()), 1.0, inf, Some(true)),
@@ -4822,8 +4822,23 @@ mod tests {
         }
     }
 
+    /// The inputs below 64 that `n` reads outside aggregates and meta operators, one bit each.
+    fn input_bits(n: &Node) -> u64 {
+        match n.op {
+            Op::Input => 1u64 << (n.val as usize % 64),
+            op if op.is_agg() || op.is_meta() => 0,
+            _ => n.kids.iter().fold(0, |bits, k| bits | input_bits(k)),
+        }
+    }
+
+    fn has_add_or_sub_over_a_shared_input(n: &Node) -> bool {
+        (matches!(n.op, Op::Add | Op::Sub) && input_bits(&n.kids[0]) & input_bits(&n.kids[1]) != 0)
+            || n.kids.iter().any(has_add_or_sub_over_a_shared_input)
+    }
+
     #[test]
-    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator() {
+    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator_or_a_shared_input_add_or_sub()
+    {
         use Op::*;
         let ops = [
             Add, Sub, Mul, Neg, Abs, Square, Tanh, Erf, Sqrt, Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less,
@@ -4836,15 +4851,22 @@ mod tests {
         let rows: Vec<[f64; 2]> = (0..16).map(|_| [rng.range(-3.0, 3.0), rng.range(-3.0, 3.0)]).collect();
         let names = ["x".to_string(), "y".to_string()];
         let thresholds = [0.0, 0.5, 1.0];
-        let (mut seen, mut broken) = (0usize, 0usize);
+        let (mut seen_region, mut seen_shared_only, mut broken) = (0usize, 0usize, 0usize);
         let mut bad: Vec<String> = Vec::new();
-        for i in 0..100_000usize {
+        for i in 0..1_000_000usize {
             let tree = random_tree_with(&mut rng, 2, &ops, 1 + i % 5, None);
             let t = thresholds[i % thresholds.len()];
-            if fixed_position(&tree, t) != Some(true) || !has(&tree, &region) {
+            if fixed_position(&tree, t) != Some(true) {
                 continue;
             }
-            seen += 1;
+            let has_region = has(&tree, &region);
+            if has_region {
+                seen_region += 1;
+            } else if has_add_or_sub_over_a_shared_input(&tree) {
+                seen_shared_only += 1;
+            } else {
+                continue;
+            }
             let hit = rows.iter().find(|row| {
                 let v = eval(&tree, *row);
                 v.is_finite() && v == t
@@ -4856,8 +4878,169 @@ mod tests {
                 }
             }
         }
+        let seen = seen_region + seen_shared_only;
         assert!(broken == 0, "{broken} of {seen} long claims have a value on the threshold: {bad:#?}");
-        assert!(seen >= 100, "only {seen} long claims over a tree with a region operator");
+        assert!(seen_region >= 100, "only {seen_region} long claims over a tree with a region operator");
+        assert!(seen_shared_only >= 100, "only {seen_shared_only} long claims over a shared-input add or sub alone");
+    }
+
+    #[test]
+    fn fixed_position_cancellation_of_identical_subtrees_is_exact() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let names = ["x".to_string(), "y".to_string()];
+        let zero: Vec<Node> = vec![
+            bin(Sub, x(), x()),
+            bin(Sub, un(Abs, x()), un(Abs, x())),
+            bin(Sub, un(Exp, x()), un(Exp, x())),
+            bin(Sub, un(Tanh, x()), un(Tanh, x())),
+        ];
+        for tree in &zero {
+            range_is(tree, 0.0, 0.0);
+            let r = output_range_free_constants(tree);
+            assert!(r.lo == 0.0 && r.hi == 0.0, "{}: free range [{}, {}]", to_string_exact(tree, &names), r.lo, r.hi);
+        }
+        let flat: Vec<(Node, f64)> = vec![
+            (bin(Sub, x(), x()), 0.0),
+            (bin(Sub, un(Abs, x()), un(Abs, x())), 0.0),
+            (bin(Sub, un(Exp, x()), un(Exp, x())), 0.0),
+            (un(Abs, bin(Sub, x(), x())), 0.0),
+            (un(Square, bin(Sub, x(), x())), 0.0),
+            (un(Sqrt, bin(Sub, x(), x())), 0.0),
+            (un(Abs, bin(Sub, un(Abs, x()), un(Abs, x()))), 0.0),
+            (un(Abs, bin(Sub, un(Exp, x()), un(Exp, x()))), 0.0),
+            (un(Abs, bin(Sub, un(Tanh, x()), un(Tanh, x()))), 0.0),
+            (un(Sign, bin(Sub, x(), x())), 0.0),
+            (un(Cosh, bin(Sub, x(), x())), 1.0),
+            (un(Exp, bin(Sub, x(), x())), 1.0),
+            (un(Gauss, bin(Sub, x(), x())), 1.0),
+            (un(Abs, bin(Sub, un(Floor, x()), un(Floor, x()))), 0.0),
+        ];
+        for (tree, t) in &flat {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), Some(false), "{text} at {t}");
+            assert_eq!(fixed_position_for_any_constants(tree, *t), Some(false), "{text} at {t}");
+            for v in [-1.0, 0.0, 0.5, 2.0, 1e3] {
+                let value = eval(tree, &[v, 0.5]);
+                assert!(value <= *t, "{text} is {value} at {v}, above {t}");
+            }
+        }
+        let kept = |a: Node, b: Node| bin(Sub, a, b);
+        let not_identical: Vec<Node> = vec![
+            kept(x(), y()),
+            kept(un(Exp, x()), un(Exp, y())),
+            kept(un(Abs, x()), un(Abs, un(Neg, x()))),
+            kept(bin(Mul, x(), c(0.5)), bin(Mul, x(), c(0.3))),
+        ];
+        for tree in &not_identical {
+            range_is(tree, f64::NEG_INFINITY, f64::INFINITY);
+        }
+
+        let same_constant = || bin(Sub, bin(Mul, x(), c(0.7)), bin(Mul, x(), c(0.7)));
+        for tree in [same_constant(), un(Abs, same_constant())] {
+            let text = to_string_exact(&tree, &names);
+            assert_eq!(fixed_position(&tree, 0.0), Some(false), "{text}");
+            assert_eq!(fixed_position_for_any_constants(&tree, 0.0), None, "{text}");
+        }
+        let two_constants = un(Abs, bin(Sub, bin(Mul, x(), c(0.7)), bin(Mul, x(), c(0.3))));
+        assert_eq!(fixed_position(&two_constants, 0.0), None);
+        assert_eq!(fixed_position_for_any_constants(&two_constants, 0.0), None);
+    }
+
+    #[test]
+    fn fixed_position_identical_custom_calls_cancel_with_their_current_constants_only() {
+        let names = ["x".to_string()];
+        set_blocks(crate::parse::parse_blocks(&["f0(a)=a*2".to_string()]).unwrap());
+        let call = || node(Op::Custom0, vec![input(0)]);
+        let tree = un(Op::Abs, bin(Op::Sub, call(), call()));
+        let got = (output_range(&tree), fixed_position(&tree, 0.0), fixed_position_for_any_constants(&tree, 0.0));
+        set_blocks(Vec::new());
+        let text = to_string_exact(&tree, &names);
+        assert_eq!((got.0.lo, got.0.hi), (0.0, 0.0), "{text}");
+        assert_eq!((got.1, got.2), (Some(false), None), "{text}");
+    }
+
+    #[test]
+    fn fixed_position_shared_input_touch_is_not_fixed() {
+        use Op::*;
+        let x = || input(0);
+        let c = constant;
+        let names = ["x".to_string()];
+        let selective: Vec<Node> = vec![
+            un(Abs, bin(Sub, un(Abs, x()), x())),
+            un(Abs, bin(Sub, x(), un(Abs, x()))),
+            un(Square, bin(Sub, un(Abs, x()), x())),
+            un(Square, bin(Add, un(Abs, x()), x())),
+            un(Sqrt, bin(Sub, un(Abs, x()), x())),
+            un(Abs, bin(Add, x(), un(Abs, x()))),
+            un(Abs, bin(Add, un(Neg, x()), un(Abs, x()))),
+        ];
+        let one_position: Vec<Node> = vec![
+            un(Abs, bin(Sub, bin(Mul, x(), x()), un(Square, x()))),
+            bin(Sub, bin(Add, x(), c(1.0)), x()),
+            bin(Sub, bin(Mul, x(), x()), un(Square, x())),
+            un(Abs, bin(Sub, bin(Div, x(), x()), c(1.0))),
+        ];
+        for tree in selective.iter().chain(&one_position) {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, 0.0), None, "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, 0.0), None, "{text}");
+        }
+        for tree in &selective {
+            let values: Vec<f64> = [-1.0, 1.0, 2.0].iter().map(|&v| eval(tree, &[v])).collect();
+            let text = to_string_exact(tree, &names);
+            assert!(values.contains(&0.0) && values.iter().any(|&v| v > 0.0), "{text}: {values:?}");
+        }
+    }
+
+    #[test]
+    fn fixed_position_unrelated_touch_stays_fixed() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let names = ["x".to_string(), "y".to_string()];
+        // (tree, threshold, fixed_position, fixed_position_for_any_constants)
+        let rows: Vec<(Node, f64, Option<bool>, Option<bool>)> = vec![
+            (un(Abs, x()), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Sub, x(), y())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Sub, un(Abs, x()), y())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Add, x(), c(1.0))), 0.0, Some(true), Some(true)),
+            (bin(Add, un(Square, x()), un(Square, y())), 0.0, Some(true), Some(true)),
+            (un(Exp, bin(Sub, x(), x())), 0.0, Some(true), Some(true)),
+            (bin(Add, bin(Mul, x(), c(0.0)), c(1.0)), 0.0, Some(true), None),
+            (bin(Mul, x(), c(0.0)), 0.0, Some(false), None),
+            (un(Gauss, bin(Sub, x(), x())), 1.0, Some(false), Some(false)),
+        ];
+        for (tree, t, fixed, any) in &rows {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), *fixed, "{text} at {t}");
+            assert_eq!(fixed_position_for_any_constants(tree, *t), *any, "{text} at {t}");
+        }
+    }
+
+
+    #[test]
+    fn fixed_position_shared_input_is_conservative() {
+        use Op::*;
+        let x = || input(0);
+        let c = constant;
+        let names = ["x".to_string()];
+        let long: Vec<Node> = vec![
+            un(Abs, bin(Add, x(), x())),
+            un(Abs, bin(Sub, bin(Mul, x(), c(2.0)), x())),
+            un(Abs, bin(Sub, bin(Add, x(), c(1.0)), x())),
+            un(Abs, bin(Mul, x(), x())),
+        ];
+        for tree in &long {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, 0.0), None, "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, 0.0), None, "{text}");
+            for v in [-1.0, 1.0, 2.0] {
+                let value = eval(tree, &[v]);
+                assert!(value > 0.0, "{text} is {value} at {v}");
+            }
+        }
     }
 
     #[test]
