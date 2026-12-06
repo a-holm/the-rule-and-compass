@@ -4603,6 +4603,20 @@ mod fixed_position_tests {
         let tercile = TradingSpec { position: PositionMap::TopTercile, ..TradingSpec::default() };
         assert_eq!(fixed_position(&g, &tercile), None);
     }
+
+    /// #1641: the report key is `null` for a tree that equals the threshold on a set of inputs
+    /// of positive measure, and `"long"` for one that touches it at isolated inputs.
+    #[test]
+    fn fixed_position_json_is_null_where_the_tree_sits_on_the_threshold_on_a_region() {
+        let spec = TradingSpec::default();
+        assert_eq!(spec.threshold, 0.0);
+        let abs_of = |op: Op| node(Op::Abs, vec![node(op, vec![input(0)])]);
+        for tree in [abs_of(Op::Step), abs_of(Op::Floor)] {
+            assert_eq!(fixed_position_json(fixed_position(&tree, &spec)), "null");
+        }
+        let abs_x = node(Op::Abs, vec![input(0)]);
+        assert_eq!(fixed_position_json(fixed_position(&abs_x, &spec)), "\"long\"");
+    }
 }
 
 #[cfg(test)]
