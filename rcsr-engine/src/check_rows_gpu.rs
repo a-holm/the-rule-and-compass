@@ -6,7 +6,7 @@
 //! it could not decide. [`CheckRows::settle`] patches those rows with the CPU
 //! scalar evaluator, so a settled slot has the planes of the CPU prediction.
 
-use crate::flat_bound::rows::{compile_check_program, SlotState, Thresholds, CHECK_SLOT_CAP, SLOT_UNDECIDED_CAP};
+use crate::flat_bound::rows::{compile_check_program, patch_device_slot, SlotState, Thresholds, CHECK_SLOT_CAP, SLOT_UNDECIDED_CAP};
 use crate::expr::Node;
 use crate::gpu::{self, GpuEvaluator};
 use std::ffi::{c_void, CStr};
@@ -195,35 +195,14 @@ impl CheckRows<'_> {
             .collect())
     }
 
-    /// The host patch: a slot with a certainly non-finite row is `Inf`; one
-    /// with more undecided rows than the list holds is `Unsettled`; otherwise
-    /// each listed row is resolved with `eval_row` (the CPU scalar evaluator)
-    /// and its bits are set. A patched row that is non-finite makes the slot
-    /// `Inf`.
-    pub fn settle(&self, d: DeviceSlot, t: Thresholds, mut eval_row: impl FnMut(usize) -> f64) -> SettledSlot {
-        let DeviceSlot { flags, undecided_count, undecided, mut enter, mut stay } = d;
+    /// The host patch of one slot: [`patch_device_slot`] on the device result,
+    /// with the row count of this check.
+    pub fn settle(&self, d: DeviceSlot, t: Thresholds, eval_row: impl FnMut(usize) -> f64) -> SettledSlot {
+        let DeviceSlot { flags, undecided_count, undecided, enter, stay } = d;
         let n = undecided_count as usize;
-        if flags & FLAG_NONFINITE != 0 {
-            return SettledSlot { state: SlotState::Inf, enter, stay, undecided: n };
-        }
-        if n > SLOT_UNDECIDED_CAP {
-            return SettledSlot { state: SlotState::Unsettled, enter, stay, undecided: n };
-        }
-        for &row in &undecided {
-            let row = row as usize;
-            let p = eval_row(row);
-            if !p.is_finite() {
-                return SettledSlot { state: SlotState::Inf, enter, stay, undecided: n };
-            }
-            let bit = 1u32 << (row & 31);
-            if p > t.enter {
-                enter[row >> 5] |= bit;
-            }
-            if p > t.stay {
-                stay[row >> 5] |= bit;
-            }
-        }
-        SettledSlot { state: SlotState::Settled, enter, stay, undecided: n }
+        let (state, enter, stay) =
+            patch_device_slot(flags & FLAG_NONFINITE != 0, n, &undecided, enter, stay, self.rows, t, eval_row);
+        SettledSlot { state, enter, stay, undecided: n }
     }
 
     /// Test-only: the device interval, NaN state and class code of every row
