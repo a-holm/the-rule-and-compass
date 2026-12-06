@@ -51,9 +51,9 @@ impl Drop for Release {
     }
 }
 
-/// The state in which the stub race fails, built without timing: a second writable descriptor on the
-/// script is open when another thread forks a child, and the child waits between fork and exec holding
-/// its copy of that descriptor. Exec of the script then fails with ETXTBSY; `/bin/sh <script>` runs it.
+/// A state in which exec of a stub fails with ETXTBSY, built without timing: a second writable
+/// descriptor on the script is open when another thread forks a child, and the child waits between
+/// fork and exec holding its copy of that descriptor. `/bin/sh <script>` runs the script in it.
 #[test]
 fn a_stub_runs_while_another_thread_holds_a_forked_child() {
     let stub = Stub::new("forked", "echo hi");

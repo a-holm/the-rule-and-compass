@@ -26,8 +26,7 @@ fn uses_the_binary_path(line: &str) -> bool {
     !t.starts_with("//") && (t.contains("CARGO_BIN_EXE_rcsr\"") || t.contains("CARGO_BIN_EXE_rcsr-bench\""))
 }
 
-/// The tokens by which a test makes a program from a file: a mode change, the unix mode extension
-/// traits and a shebang literal.
+/// The tokens that fail the lint: a mode change, the unix mode extension traits and a shebang literal.
 const EXECUTABLE_TOKENS: &[&str] = &["set_permissions", "PermissionsExt", "OpenOptionsExt", "from_mode(0o7", "\"#!/"];
 
 /// `(file, reason)`: files that hold one of the tokens without writing a program.

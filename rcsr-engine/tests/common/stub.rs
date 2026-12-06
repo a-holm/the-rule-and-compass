@@ -1,8 +1,8 @@
-//! #1651: the one place a test writes a stub program. `exec` of a file fails with ETXTBSY while any
+//! #1651: the one place a test writes a stub program. `exec` of a file fails with ETXTBSY while a
 //! process holds a write descriptor on it, and a child that another test thread forks keeps a copy of
-//! every descriptor open at that moment until it execs. A stub therefore runs as `/bin/sh <script>`:
-//! the test process never execs a file it wrote. `tests/rcsr_command_lint.rs` refuses a mode change
-//! or a shebang literal in any other test file.
+//! every descriptor open at that moment until it execs. A stub therefore runs as `/bin/sh <script>`,
+//! and `command` never execs the script. `tests/rcsr_command_lint.rs` refuses a mode change or a
+//! shebang literal outside this file, except the entries it lists.
 #![allow(dead_code)]
 
 use std::io;
