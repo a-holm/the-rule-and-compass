@@ -2116,8 +2116,8 @@ pub fn row_dependent(n: &Node) -> bool {
     }
 }
 
-/// #848: the closed interval holding every finite value of a tree over all real
-/// inputs, in exact arithmetic (`lo` and `hi` may be infinite).
+/// #848: a closed interval for the output of a tree over all real inputs (`lo` and `hi` may
+/// be infinite).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutputRange {
     pub lo: f64,
@@ -2145,17 +2145,28 @@ fn range_product(a: OutputRange, b: OutputRange) -> OutputRange {
     OutputRange { lo, hi }
 }
 
-/// Range of `x / b` for `b` in `r`, on the rows where `eval` is finite. `eval`
-/// returns NaN for `|b| < 1e-12`, so a denominator that reaches 0 only
-/// approaches it. `None` when `r` has both signs or is exactly 0.
-fn range_inverse(r: OutputRange) -> Option<OutputRange> {
-    if r.lo >= 0.0 && r.hi > 0.0 {
-        Some(OutputRange { lo: 1.0 / r.hi, hi: if r.lo == 0.0 { f64::INFINITY } else { 1.0 / r.lo } })
-    } else if r.hi <= 0.0 && r.lo < 0.0 {
-        Some(OutputRange { lo: if r.hi == 0.0 { f64::NEG_INFINITY } else { 1.0 / r.hi }, hi: 1.0 / r.lo })
+/// Hull of the corner quotients of `a / b` when `b` has one sign. `eval` divides, f64 division
+/// rounds correctly, and the quotient is monotone in each operand while `b` keeps its sign, so
+/// the corners bound every quotient. `eval` returns NaN for `|b| < 1e-12`, so a zero end of `b`
+/// is only approached: it takes the sign of `b` and gives an infinite corner. `0 / 0` and
+/// `inf / inf` count as 0, as `0 * inf` does in `range_product`. `None` when `b` has both signs
+/// or is exactly 0.
+fn range_quotient(a: OutputRange, b: OutputRange) -> Option<OutputRange> {
+    let (b_lo, b_hi) = if b.lo >= 0.0 && b.hi > 0.0 {
+        (if b.lo == 0.0 { 0.0 } else { b.lo }, b.hi)
+    } else if b.hi <= 0.0 && b.lo < 0.0 {
+        (b.lo, if b.hi == 0.0 { -0.0 } else { b.hi })
     } else {
-        None
+        return None;
+    };
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for c in [a.lo / b_lo, a.lo / b_hi, a.hi / b_lo, a.hi / b_hi] {
+        let c = if c.is_nan() { 0.0 } else { c };
+        lo = lo.min(c);
+        hi = hi.max(c);
     }
+    Some(OutputRange { lo, hi })
 }
 
 /// Hull of `f` over the argument range `a` for a function that is even, or
@@ -2183,6 +2194,30 @@ fn range_rising(a: OutputRange, f: impl Fn(f64) -> f64) -> OutputRange {
     range_of(if lo == 0.0 { lo } else { next_down(lo) }, if hi == 0.0 { hi } else { next_up(hi) })
 }
 
+/// Each end of an `erf` or `erfc` range moves outward by this share of its value, then one ulp:
+/// a larger argument can give a smaller `erf` or a larger `erfc`.
+const ERF_RANGE_MARGIN: f64 = 64.0 * ERF_EPS;
+
+/// Lower end of an `erf` or `erfc` range from `v`, the value at the lower or upper argument end.
+/// A value in `keep` stays.
+fn erf_lower(v: f64, keep: &[f64]) -> f64 {
+    if keep.contains(&v) {
+        v
+    } else {
+        next_down(v - v.abs() * ERF_RANGE_MARGIN)
+    }
+}
+
+/// Upper end of an `erf` or `erfc` range from `v`, the value at the upper or lower argument end.
+/// A value in `keep` stays.
+fn erf_upper(v: f64, keep: &[f64]) -> f64 {
+    if keep.contains(&v) {
+        v
+    } else {
+        next_up(v + v.abs() * ERF_RANGE_MARGIN)
+    }
+}
+
 /// Bound of `f64::atanh` for `v` in `(-1, 1)`: with `next_down` a lower bound over the
 /// arguments at or above `v`, with `next_up` an upper bound over those at or below it.
 /// `f64::atanh(v)` is `0.5 * ln_1p(2v / (1 - v))`; for a negative `v` the rounding of `1 - v`
@@ -2202,10 +2237,9 @@ fn atanh_bound(v: f64, step: fn(f64) -> f64) -> f64 {
     }
 }
 
-/// #848: range of `n` over all real inputs in exact arithmetic. One visit per
-/// node. An operator with no rule returns the whole real line, so the range
-/// only claims what it proves. Aggregates and meta operators are constants of
-/// the training sample.
+/// #848: range of `n` over all real inputs. One visit per node. An operator with no
+/// rule returns the whole real line. Aggregates and meta operators are constants of the
+/// training sample.
 pub fn output_range(n: &Node) -> OutputRange {
     range_with(n, false)
 }
@@ -2298,15 +2332,30 @@ fn range_with(n: &Node, free: bool) -> OutputRange {
                 range_of(a.lo.max(0.0).sqrt(), a.hi.sqrt())
             }
         }
+        // `erf` keeps the sign of its argument and stays at -1 and 1 once it reaches them, so an
+        // end at -1, 0 or 1 holds every value on its side.
         Erf => {
             let a = k(0);
             let at = |v: f64| if v == f64::INFINITY { 1.0 } else if v == f64::NEG_INFINITY { -1.0 } else { erf(v) };
-            range_of(at(a.lo), at(a.hi))
+            if a.lo == a.hi {
+                range_of(at(a.lo), at(a.lo))
+            } else {
+                let keep = [-1.0, 0.0, 1.0];
+                range_of(erf_lower(at(a.lo), &keep).max(-1.0), erf_upper(at(a.hi), &keep).min(1.0))
+            }
         }
+        // `erfc` lies in [0, 1] at arguments from 0 up, is 1 on one interval around 0 and stays at
+        // 0 and 2 once it reaches them, so an end at 0, 1 or 2 holds every value on its side.
         Erfc => {
             let a = k(0);
             let at = |v: f64| if v == f64::INFINITY { 0.0 } else if v == f64::NEG_INFINITY { 2.0 } else { erfc(v) };
-            range_of(at(a.hi), at(a.lo))
+            if a.lo == a.hi {
+                range_of(at(a.lo), at(a.lo))
+            } else {
+                let keep = [0.0, 1.0, 2.0];
+                let top = if a.lo >= 0.0 { 1.0 } else { 2.0 };
+                range_of(erf_lower(at(a.hi), &keep), erf_upper(at(a.lo), &keep).min(top))
+            }
         }
         // `eval` gives 0 for a NaN argument, and a step sits at the threshold 0 on a set
         // of inputs, not at a single input, so the boundary rule must never call it fixed:
@@ -2329,20 +2378,16 @@ fn range_with(n: &Node, free: bool) -> OutputRange {
             range_of(a.lo - b.hi, a.hi - b.lo)
         }
         Mul => range_product(k(0), k(1)),
-        Div => match range_inverse(k(1)) {
-            Some(inv) => range_product(k(0), inv),
-            None => ANY_RANGE,
-        },
+        Div => range_quotient(k(0), k(1)).unwrap_or(ANY_RANGE),
         _ => ANY_RANGE,
     }
 }
 
-/// #848: the one position a tree takes under the long/flat rule
-/// `1[pred > threshold]` on every real input, when it has one in exact
-/// arithmetic. `Some(true)`: long on every input, or on all but the inputs
-/// that hit the threshold exactly. `Some(false)`: flat on every input. `None`:
-/// the inputs decide. A range that touches the threshold counts as fixed, so
-/// `abs(x)` and `square(x)` at threshold 0 are `Some(true)`.
+/// #848: the position `1[pred > threshold]` that the output range of a tree fixes.
+/// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range
+/// starts at or above the threshold and ends above it. `None`: the range crosses the
+/// threshold. A range that touches the threshold counts as fixed, so `abs(x)` and
+/// `square(x)` at threshold 0 are `Some(true)`.
 pub fn fixed_position(n: &Node, threshold: f64) -> Option<bool> {
     classify_range(output_range(n), threshold)
 }
@@ -3793,7 +3838,7 @@ mod tests {
         );
     }
 
-    /// #848: exact ranges of the operator table and the position they fix.
+    /// #848: the range of each operator in the table, end by end, and the position it fixes.
     #[test]
     fn output_range_table() {
         use Op::*;
@@ -4016,10 +4061,16 @@ mod tests {
     /// Values inside `r`: each finite end and the four values after it toward the other end,
     /// then random values over the whole range.
     fn values_in(rng: &mut Mt, r: OutputRange) -> Vec<f64> {
+        values_near_ends(rng, r, 4)
+    }
+
+    /// Values inside `r`: each finite end and the `next` values after it toward the other end,
+    /// then random values over the whole range.
+    fn values_near_ends(rng: &mut Mt, r: OutputRange, next: usize) -> Vec<f64> {
         let mut out = Vec::new();
         for (end, step) in [(r.lo, f64::next_up as fn(f64) -> f64), (r.hi, f64::next_down)] {
             let mut v = end;
-            for _ in 0..5 {
+            for _ in 0..=next {
                 if !(v.is_finite() && r.lo <= v && v <= r.hi) {
                     break;
                 }
@@ -4187,5 +4238,269 @@ mod tests {
             }
         }
         assert!(long >= 500 && flat >= 500, "the test claims too few trees: {long} long, {flat} flat");
+    }
+
+    /// An argument tree whose range ends lie near an argument where the crate's `erf` or `erfc`
+    /// changes branch or leaves a value it holds on an interval: `sqrt(1.5)` (series to continued
+    /// fraction), the first arguments where `erf` reaches 1, `erfc` reaches 2 and `erfc` reaches
+    /// 0, the last ones where `erf` is 0 and `erfc` is 1, and a fall of `erf` near 1.34e-6. A
+    /// point or a closed interval.
+    fn argument_near_erf_edges(rng: &mut Mt) -> Node {
+        use Op::*;
+        let edges = [
+            1.5f64.sqrt(),
+            5.921_587_195_794_507,
+            -5.863_584_748_755_168,
+            27.226_035_834_270_63,
+            1.571_727_784_702_628_5e-162,
+            4.919_547_688_402_074e-17,
+            -1.475_864_306_520_619e-16,
+            1.341_104_507_446_289e-6,
+        ];
+        let end = |rng: &mut Mt| -> f64 {
+            let e = *rng.pick(&edges) * if rng.bool(0.5) { 1.0 } else { -1.0 };
+            if rng.bool(0.5) {
+                e * (1.0 + 1e-9 * rng.range(-1.0, 1.0))
+            } else {
+                let mut v = e;
+                for _ in 0..rng.usize_below(64) {
+                    v = if rng.bool(0.5) { v.next_up() } else { v.next_down() };
+                }
+                v
+            }
+        };
+        let p = end(rng);
+        if rng.bool(0.25) {
+            return constant(p);
+        }
+        let q = if rng.bool(0.5) { end(rng) } else { p * (1.0 + 1e-9 * rng.range(-1.0, 1.0)) };
+        let (lo, hi) = if p <= q { (p, q) } else { (q, p) };
+        bin(Add, constant(lo), bin(Mul, constant(hi - lo), un(Logistic, input(0))))
+    }
+
+    /// `v` without repeated values (bit for bit), so a one-point range counts once.
+    fn distinct(mut v: Vec<f64>) -> Vec<f64> {
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|x, y| x.to_bits() == y.to_bits());
+        v
+    }
+
+    /// A quotient of two constants: `scale * (1 + u)` over `1 + 9 * u`, each with a random sign.
+    fn constant_quotient(rng: &mut Mt, scales: &[f64]) -> Node {
+        let s = *rng.pick(scales);
+        let a = s * (1.0 + rng.next_f64()) * if rng.bool(0.5) { 1.0 } else { -1.0 };
+        let b = (1.0 + 9.0 * rng.next_f64()) * if rng.bool(0.5) { 1.0 } else { -1.0 };
+        bin(Op::Div, constant(a), constant(b))
+    }
+
+    /// #1646: every finite value of `a / b`, `erf(a)` and `erfc(a)` lies inside the range the rule
+    /// gives, for argument values inside the argument ranges: the ends, the 8 values next to each
+    /// end, random values, arguments near the branch and saturation points of `erf` and `erfc`,
+    /// and quotients of two constants.
+    #[test]
+    fn output_range_holds_every_value_of_div_erf_and_erfc() {
+        use Op::*;
+        let inf = f64::INFINITY;
+        assert_eq!([erf(-inf), erf(inf), erfc(inf), erfc(-inf)], [-1.0, 1.0, 0.0, 2.0]);
+        let (s, t) = (1.224_744_871_393_565_4f64, 1.224_744_871_408_243_2f64);
+        assert!(erf(s) > erf(s.next_up()), "erf rises after {s:e}");
+        assert!(erfc(t) < erfc(t.next_up()), "erfc falls after {t:e}");
+        let ops = [Div, Erf, Erfc];
+        let scales = [1.0, 1e-310, 1e-300, 1e-3, 1e3, 1e14, 1e300];
+        let mut rng = Mt::new(1646);
+        let mut finite = [0usize; 3];
+        let mut narrower = [0usize; 3];
+        let mut outside = [0usize; 3];
+        let mut bad: Vec<String> = Vec::new();
+        let names = ["x".to_string()];
+        for i in 0..6000usize {
+            let (a, b) = match i % 3 {
+                0 => (random_argument(&mut rng), random_argument(&mut rng)),
+                1 => (argument_near_erf_edges(&mut rng), random_argument(&mut rng)),
+                _ => {
+                    let q = constant_quotient(&mut rng, &scales);
+                    (q.kids[0].clone(), q.kids[1].clone())
+                }
+            };
+            let (ra, rb) = (output_range(&a), output_range(&b));
+            let (va, vb) = (values_near_ends(&mut rng, ra, 8), values_near_ends(&mut rng, rb, 8));
+            let (va, vb) = (distinct(va), distinct(vb));
+            for (k, &op) in ops.iter().enumerate() {
+                let (tree, image) = if op == Div {
+                    (bin(op, a.clone(), b.clone()), output_range(&bin(op, input(0), input(0))))
+                } else {
+                    (un(op, a.clone()), output_range(&un(op, input(0))))
+                };
+                let r = output_range(&tree);
+                if r.lo > image.lo || r.hi < image.hi {
+                    narrower[k] += 1;
+                }
+                let pairs: Vec<(f64, f64)> = if op == Div {
+                    va.iter().flat_map(|&s| vb.iter().map(move |&t| (s, t))).collect()
+                } else {
+                    va.iter().map(|&s| (s, 0.0)).collect()
+                };
+                for (s, t) in pairs {
+                    let point = if op == Div { bin(op, constant(s), constant(t)) } else { un(op, constant(s)) };
+                    let v = eval(&point, &[]);
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    finite[k] += 1;
+                    if !(r.lo <= v && v <= r.hi) {
+                        outside[k] += 1;
+                        if outside[k] <= 6 {
+                            bad.push(format!(
+                                "{}: {v:e} outside [{:e}, {:e}] at argument {s:e}, {t:e}",
+                                to_string_exact(&tree, &names),
+                                r.lo,
+                                r.hi
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "values outside the range, per operator {ops:?}: {outside:?}: {bad:#?}");
+        for (k, op) in ops.iter().enumerate() {
+            assert!(finite[k] >= 10_000, "{op:?}: only {} finite values", finite[k]);
+            assert!(narrower[k] >= 1000, "{op:?}: only {} ranges narrower than the whole image", narrower[k]);
+        }
+    }
+
+    /// #1646: `eval` divides, so the range of a quotient of two constants is that quotient,
+    /// rounded once.
+    #[test]
+    fn div_constant_quotient_is_inside_its_range() {
+        let tree = bin(Op::Div, constant(1.5000000000000002), constant(3.0));
+        let v = eval(&tree, &[]);
+        assert_eq!(v, 0.5000000000000001);
+        let r = output_range(&tree);
+        assert!(r.lo <= v && v <= r.hi, "{v:e} outside {r:?}");
+        assert_eq!(r, OutputRange { lo: v, hi: v });
+        assert_ne!(fixed_position(&tree, 0.5), Some(false));
+    }
+
+    /// #1646: for `op(child)` with `op` in `sinh`, `asinh`, `atanh`, `acosh`, `ln`, `sin`, `cos`,
+    /// `exp` and `tanh`, and `child` a quotient of two constants up to about 2e14 or `erf` or
+    /// `erfc` of a constant or of a random argument, every finite `eval` value the test draws
+    /// lies inside the range of `op(child)`. `fixed_position` claims no position that a value
+    /// contradicts.
+    #[test]
+    fn output_range_holds_over_div_erf_and_erfc_children() {
+        use Op::*;
+        let names = ["x".to_string()];
+        let mut bad: Vec<String> = Vec::new();
+        let sin_case = un(Sin, bin(Div, constant(1.929_780_330_508_947_5e14), constant(2.712_708_628_270_775)));
+        assert!(eval(&sin_case, &[]) > 0.5);
+        if fixed_position(&sin_case, 0.5) == Some(false) {
+            let text = to_string_exact(&sin_case, &names);
+            bad.push(format!("{text}: Some(false) at 0.5 from {:?}", output_range(&sin_case)));
+        }
+        let ops = [Sinh, Asinh, Atanh, Acosh, Ln, Sin, Cos, Exp, Tanh];
+        let thresholds = [0.0, 1e-30, 0.5, -0.5, 1.0];
+        let scales = [1e-3, 0.1, 0.4, 1.0, 1e3, 1e14];
+        let mut rng = Mt::new(1646);
+        let mut finite = [0usize; 9];
+        let mut failed = [0usize; 9];
+        for i in 0..12_000usize {
+            let (child, points) = if i % 3 == 0 {
+                let q = constant_quotient(&mut rng, &scales);
+                (q.clone(), vec![q])
+            } else {
+                let f = if i % 3 == 1 { Erf } else { Erfc };
+                let a = if rng.bool(0.5) { argument_near_erf_edges(&mut rng) } else { random_argument(&mut rng) };
+                let values = distinct(values_near_ends(&mut rng, output_range(&a), 8));
+                let points = values.into_iter().map(|s| un(f, constant(s))).collect();
+                (un(f, a), points)
+            };
+            for (k, &op) in ops.iter().enumerate() {
+                let tree = un(op, child.clone());
+                let r = output_range(&tree);
+                let claims = thresholds.map(|t| fixed_position(&tree, t));
+                for p in &points {
+                    let v = eval(&un(op, p.clone()), &[]);
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    finite[k] += 1;
+                    let text = || format!("{} at {}", to_string_exact(&tree, &names), to_string_exact(p, &names));
+                    if !(r.lo <= v && v <= r.hi) {
+                        failed[k] += 1;
+                        if failed[k] <= 4 {
+                            bad.push(format!("{}: {v:e} outside [{:e}, {:e}]", text(), r.lo, r.hi));
+                        }
+                    }
+                    for (&t, &claim) in thresholds.iter().zip(&claims) {
+                        let broken = match claim {
+                            Some(true) => v < t,
+                            Some(false) => v > t,
+                            None => false,
+                        };
+                        if broken {
+                            failed[k] += 1;
+                            if failed[k] <= 4 {
+                                bad.push(format!("{}: {claim:?} at {t:e} broken by {v:e}", text()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "values outside the range or against a claim, per operator {ops:?}: {failed:?} {bad:#?}");
+        for (k, op) in ops.iter().enumerate() {
+            assert!(finite[k] >= 10_000, "{op:?}: only {} finite values", finite[k]);
+        }
+    }
+
+    /// #1646: an end of an `erf` or `erfc` range at a value the function holds on a whole
+    /// interval stays at that value (`erf` -1, 0 and 1, `erfc` 0, 1 and 2), and the ends of
+    /// both stay inside the image of the function.
+    #[test]
+    fn erf_and_erfc_ranges_keep_held_values_and_stay_inside_the_image() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        assert_eq!([erf(-6.0), erf(6.0), erfc(1e-17), erfc(28.0), erfc(-6.0)], [-1.0, 1.0, 1.0, 0.0, 2.0]);
+        assert!(erf(5.5) < 1.0 && erf(-5.5) > -1.0 && erfc(1e-16) < 1.0 && erfc(-5.5) < 2.0);
+        let above = |v: f64| bin(Add, c(v), un(Exp, x()));
+        let below = |v: f64| bin(Sub, c(v), un(Exp, x()));
+        range_is(&un(Erf, below(-6.0)), -1.0, -1.0);
+        range_is(&un(Erf, un(Exp, x())), 0.0, 1.0);
+        range_is(&un(Erf, above(6.0)), 1.0, 1.0);
+        range_is(&un(Erfc, above(28.0)), 0.0, 0.0);
+        range_is(&un(Erfc, bin(Mul, c(1e-17), un(Logistic, x()))), 1.0, 1.0);
+        range_is(&un(Erfc, below(-6.0)), 2.0, 2.0);
+        range_is(&un(Erf, below(5.5)), -1.0, 1.0);
+        range_is(&un(Erf, above(-5.5)), -1.0, 1.0);
+        range_is(&un(Erfc, above(-5.5)), 0.0, 2.0);
+        range_is(&un(Erfc, above(1e-16)), 0.0, 1.0);
+    }
+
+    /// #1646: a one-point argument range of `erf` or `erfc` gives the one point the function
+    /// returns, and the corner quotient `inf / inf` of two infinite constants counts as 0.
+    #[test]
+    fn one_point_arguments_give_one_point_ranges_and_inf_over_inf_counts_as_zero() {
+        use Op::*;
+        range_is(&un(Erf, constant(0.5)), erf(0.5), erf(0.5));
+        range_is(&un(Erfc, constant(0.5)), erfc(0.5), erfc(0.5));
+        range_is(&bin(Div, constant(f64::INFINITY), constant(f64::INFINITY)), 0.0, 0.0);
+    }
+
+    /// #1646: `erfc` rises between two neighbouring arguments near `sqrt(1.5)`, the largest
+    /// step of a scan there. The range over the two arguments holds both values, and the margin
+    /// of an `erf` or `erfc` range is at least 1.7 times the step.
+    #[test]
+    fn erfc_range_margin_covers_the_rise_between_neighbouring_arguments() {
+        use Op::*;
+        let lower = f64::from_bits(0x3ff3_988e_2262_bffa);
+        let upper = lower.next_up();
+        let (low, high) = (erfc(lower), erfc(upper));
+        assert!(low < high);
+        let step = (high - low) / low;
+        assert!(ERF_RANGE_MARGIN >= 1.7 * step, "margin {ERF_RANGE_MARGIN:e} against a step of {step:e}");
+        let argument = bin(Add, constant(lower), bin(Mul, constant(upper - lower), un(Logistic, input(0))));
+        range_is(&argument, lower, upper);
+        let r = output_range(&un(Erfc, argument));
+        assert!(r.lo <= low && high <= r.hi, "{r:?} misses {low:e} or {high:e}");
     }
 }
