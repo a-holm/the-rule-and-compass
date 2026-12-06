@@ -5040,6 +5040,7 @@ mod tests {
     fn fixed_position_unrelated_touch_stays_fixed() {
         use Op::*;
         let (x, y) = (|| input(0), || input(1));
+        let mean = || aggregate(AggKind::Mean, Some(0), 0.5);
         let c = constant;
         let names = ["x".to_string(), "y".to_string()];
         // (tree, threshold, fixed_position, fixed_position_for_any_constants)
@@ -5047,6 +5048,8 @@ mod tests {
             (un(Abs, x()), 0.0, Some(true), Some(true)),
             (un(Abs, bin(Sub, x(), y())), 0.0, Some(true), Some(true)),
             (un(Abs, bin(Sub, un(Abs, x()), y())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Add, bin(Sub, x(), x()), x())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Sub, mean(), x())), 0.0, Some(true), Some(true)),
             (un(Abs, bin(Add, x(), c(1.0))), 0.0, Some(true), Some(true)),
             (bin(Add, un(Square, x()), un(Square, y())), 0.0, Some(true), Some(true)),
             (un(Exp, bin(Sub, x(), x())), 0.0, Some(true), Some(true)),
@@ -5060,7 +5063,6 @@ mod tests {
             assert_eq!(fixed_position_for_any_constants(tree, *t), *any, "{text} at {t}");
         }
     }
-
 
     #[test]
     fn fixed_position_shared_input_is_conservative() {
