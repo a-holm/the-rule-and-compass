@@ -1265,6 +1265,10 @@ pub fn parse_time(s: &str) -> Option<i64> {
     Some(crate::ohlcv::days_from_civil(y, m, day) * 86_400 + h * 3_600 + mi * 60 + sec)
 }
 
+pub fn parse_time_checked(s: &str) -> Result<i64, String> {
+    parse_time(s).ok_or_else(|| "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS".to_string())
+}
+
 /// Whether a numeric time range is plausible Unix seconds (2000..2100). This
 /// keeps the crypto lockbox from rejecting datasets whose time column is a row
 /// index, days-since-epoch or a year fraction.
@@ -1768,5 +1772,130 @@ mod tests {
         let e = resolve(None, &far).unwrap_err();
         assert_eq!(e.exit, 3, "{}", e.message);
         assert!(e.message.contains("outside"), "{}", e.message);
+    }
+
+    #[test]
+    fn parse_time_accepts_the_three_forms() {
+        let table: [(&str, i64); 13] = [
+            ("1700000000", 1_700_000_000),
+            ("-5", -5),
+            ("200", 200),
+            ("2030-06-01", 1_906_502_400),
+            ("2030-06-01T12:30:45", 1_906_547_445),
+            ("2030-06-01T12:30:45Z", 1_906_547_445),
+            ("2030-06-01Z", 1_906_502_400),
+            ("2028-02-29", 1_835_395_200),
+            ("2000-02-29", 951_782_400),
+            ("0000-02-29", -62_162_121_600),
+            ("9999-12-31", 253_402_214_400),
+            ("2030-06-01T00:00:00", 1_906_502_400),
+            ("2030-06-01T23:59:59", 1_906_588_799),
+        ];
+        for (text, want) in table {
+            assert_eq!(parse_time(text), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn parse_time_refuses_impossible_dates() {
+        let rows = [
+            "2030-06-31",
+            "2030-02-29",
+            "2030-02-30",
+            "2100-02-29",
+            "2030-13-01",
+            "2030-00-10",
+            "2030-06-00",
+            "2030-06-01T24:00:00",
+            "2030-06-01T25:00:00",
+            "2030-06-01T12:60:00",
+            "2030-06-01T12:00:60",
+        ];
+        for text in rows {
+            assert_eq!(parse_time(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn parse_time_refuses_loose_syntax() {
+        let rows = [
+            "2030-6-1",
+            "2030-06-01-99",
+            "2030-06-01T12:00:00:00",
+            "+2030-06-01",
+            "2030-+6-01",
+            "30-06-01",
+            "2030-06-01ZZ",
+            "+5",
+            "2030-06-01T12:00",
+            "2030-06-01 12:00:00",
+            "2030/06/01",
+            "",
+            "T",
+        ];
+        for text in rows {
+            assert_eq!(parse_time(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn parse_time_refuses_compact_dates() {
+        for text in ["20300601", "19991231", "19000101", "22001231"] {
+            assert_eq!(parse_time(text), None, "{text}");
+        }
+        for text in ["20301301", "99999999", "18991231", "22010101", "-20300601", "00000000"] {
+            assert_eq!(parse_time(text), Some(text.parse::<i64>().unwrap()), "{text}");
+        }
+    }
+
+    #[test]
+    fn parse_time_round_trips_every_day() {
+        let first = crate::ohlcv::days_from_civil(1900, 1, 1);
+        let last = crate::ohlcv::days_from_civil(2200, 12, 31);
+        let mut days = 0;
+        for d in first..=last {
+            let t = d * 86_400;
+            assert_eq!(parse_time(&date(t)), Some(t), "day {d} {}", date(t));
+            days += 1;
+        }
+        assert_eq!(days, 109_938);
+    }
+
+    #[test]
+    fn parse_time_checked_names_the_reason() {
+        let table = [
+            ("2030-13-01", "month 13 is out of range"),
+            ("2030-00-10", "month 0 is out of range"),
+            ("2030-06-31", "day 31 is out of range for 2030-06"),
+            ("2030-06-00", "day 0 is out of range for 2030-06"),
+            ("2030-02-29", "day 29 is out of range for 2030-02"),
+            ("2030-06-01T25:00:00", "hour 25 is out of range"),
+            ("2030-06-01T12:60:00", "minute 60 is out of range"),
+            ("2030-06-01T12:00:60", "second 60 is out of range"),
+            ("2030-6-1", "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS"),
+            ("2030-06-01T12:00", "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS"),
+            ("20300601", "looks like a compact date; write 2030-06-01, or epoch seconds"),
+            ("99999999999999999999", "epoch seconds out of range"),
+        ];
+        for (text, reason) in table {
+            assert_eq!(parse_time_checked(text), Err(reason.to_string()), "{text}");
+        }
+        assert_eq!(parse_time_checked("2030-06-01"), Ok(1_906_502_400));
+    }
+
+    #[test]
+    fn lockbox_parse_names_the_flag_text_and_the_reason() {
+        let table = [
+            ("20300601,20300901", "bad lockbox start '20300601': looks like a compact date; write 2030-06-01, or epoch seconds"),
+            ("2030-06-31,2030-09-01", "bad lockbox start '2030-06-31': day 31 is out of range for 2030-06"),
+            ("2030-06-01,2030-13-01", "bad lockbox end '2030-13-01': month 13 is out of range"),
+            ("2030-06-01,2030-09-01T25:00:00", "bad lockbox end '2030-09-01T25:00:00': hour 25 is out of range"),
+            ("2030-6-1,2030-09-01", "bad lockbox start '2030-6-1': expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS"),
+        ];
+        for (text, message) in table {
+            assert_eq!(Lockbox::parse(text), Err(message.to_string()), "{text}");
+        }
+        assert_eq!(Lockbox::parse("200,300"), Ok(Lockbox { start: 200, end: 300 }));
+        assert_eq!(Lockbox::parse("1700000000,1700003600"), Ok(Lockbox { start: 1_700_000_000, end: 1_700_003_600 }));
     }
 }
