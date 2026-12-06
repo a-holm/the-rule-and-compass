@@ -116,8 +116,11 @@
                              and restores the pre-#76 trajectory exactly
   --reject-fixed-position    under --fitness pnl, reject trees whose long/flat
                              position cannot depend on the inputs (the output
-                             range does not cross --threshold, for example
-                             gauss(c * x) at threshold 0) before the
+                             range fixes it: flat when it ends at or below
+                             --threshold, long when it starts above it, or on
+                             it and ends above it under the touch rule in
+                             docs/optimisation.md, for example gauss(c * x) at
+                             threshold 0) before the
                              constant fit, and keep them off the front. Before
                              the fit every constant counts as free, so c + abs(x)
                              goes to the fit (#848). With --objective it also

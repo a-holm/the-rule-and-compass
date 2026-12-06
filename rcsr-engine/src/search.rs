@@ -12815,6 +12815,22 @@ mod tests {
         assert!(fixed_position_rejected_before_fit(&shifted, &no_fit));
     }
 
+    #[test]
+    fn the_filter_keeps_trees_that_sit_on_the_threshold_on_a_region() {
+        let s = sample();
+        let cfg = Config { fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        let no_fit = Config { fit_iters: 0, fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        let abs_of = |op: Op| node(Op::Abs, vec![node(op, vec![input(0)])]);
+        for tree in [abs_of(Op::Step), abs_of(Op::Floor)] {
+            assert!(!fixed_position_rejected_before_fit(&tree, &cfg));
+            assert!(!fixed_position_rejected_before_fit(&tree, &no_fit));
+            assert!(!fixed_position_archived(&tree, &cfg));
+        }
+        let abs_x = node(Op::Abs, vec![input(0)]);
+        assert!(fixed_position_rejected_before_fit(&abs_x, &cfg));
+        assert!(fixed_position_archived(&abs_x, &cfg));
+    }
+
     /// #848: the filter is a saved search setting and off by default.
     #[test]
     fn reject_fixed_position_is_a_saved_search_setting() {

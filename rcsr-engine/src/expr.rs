@@ -2132,6 +2132,65 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
     OutputRange { lo, hi }
 }
 
+/// #1641: an [`OutputRange`] with three facts. `region`: an operator of
+/// [`takes_a_value_on_a_region`] is among the operators the value is computed from. `lo_open`,
+/// `hi_open`: the end is a limit of the real function and not a value of it: an infinite end,
+/// `gauss` at 0, `logistic` at 0 and 1, and the ends that follow them through the rules of
+/// `range_arm`. `classify_range` reads `region` and `lo_open`.
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    range: OutputRange,
+    region: bool,
+    lo_open: bool,
+    hi_open: bool,
+}
+
+impl Bounds {
+    fn plain(range: OutputRange) -> Bounds {
+        Bounds { range, region: false, lo_open: false, hi_open: false }
+    }
+
+    fn with_range(self, range: OutputRange) -> Bounds {
+        Bounds { range, ..self }
+    }
+
+    fn closed(self, range: OutputRange) -> Bounds {
+        Bounds { range, lo_open: false, hi_open: false, ..self }
+    }
+}
+
+/// #1641: the operators that set `region`: `step` and `sign`, the roundings, `min`, `max` and
+/// `if`, the comparisons, the logical operators and the custom slots, whose body may hold one of
+/// them. `require`, `constrain` and `between` return their argument or NaN, so they are not on
+/// the list. The list is not every operator that takes one value on a set of inputs of positive
+/// measure: `atan2(0, x)` and `mod(1, x)` do, and are not on it.
+fn takes_a_value_on_a_region(op: Op) -> bool {
+    use Op::*;
+    matches!(
+        op,
+        Step | Sign
+            | Floor
+            | Ceil
+            | Round
+            | Min
+            | Max
+            | If
+            | Equal
+            | Less
+            | LessOrEqual
+            | Greater
+            | GreaterOrEqual
+            | And
+            | Or
+            | Xor
+            | Not
+            | Custom0
+            | Custom1
+            | Custom2
+            | Custom3
+    )
+}
+
 /// Hull of the four corner products; `0 * inf` counts as 0, because a finite
 /// factor times a bounded zero is 0 and an infinite factor is a non-finite row.
 fn range_product(a: OutputRange, b: OutputRange) -> OutputRange {
@@ -2241,168 +2300,235 @@ fn atanh_bound(v: f64, step: fn(f64) -> f64) -> f64 {
 /// rule returns the whole real line. Aggregates and meta operators are constants of the
 /// training sample.
 pub fn output_range(n: &Node) -> OutputRange {
-    range_with(n, false)
+    range_with(n, false).range
 }
 
 /// [`output_range`] with every `Const` taken as the whole real line: what holds for
 /// every value a constant fit could give the constants.
 pub fn output_range_free_constants(n: &Node) -> OutputRange {
-    range_with(n, true)
+    range_with(n, true).range
 }
 
-fn range_with(n: &Node, free: bool) -> OutputRange {
+fn range_with(n: &Node, free: bool) -> Bounds {
+    let mut b = range_arm(n, free);
+    b.lo_open |= b.range.lo.is_infinite();
+    b.hi_open |= b.range.hi.is_infinite();
+    b
+}
+
+fn range_arm(n: &Node, free: bool) -> Bounds {
     use Op::*;
     let k = |i: usize| range_with(&n.kids[i], free);
     match n.op {
-        Const if free => ANY_RANGE,
-        Const => range_of(n.val, n.val),
-        Complexity | Variables | Constants | Contains | ContainsOp | Agg(_) => range_of(n.val, n.val),
+        Const if free => Bounds::plain(ANY_RANGE),
+        Const => Bounds::plain(range_of(n.val, n.val)),
+        Complexity | Variables | Constants | Contains | ContainsOp | Agg(_) => Bounds::plain(range_of(n.val, n.val)),
         Neg => {
             let a = k(0);
-            range_of(-a.hi, -a.lo)
+            Bounds { range: range_of(-a.range.hi, -a.range.lo), lo_open: a.hi_open, hi_open: a.lo_open, ..a }
         }
         Exp => {
             let a = k(0);
-            range_of(a.lo.exp(), a.hi.exp())
+            a.with_range(range_of(a.range.lo.exp(), a.range.hi.exp()))
         }
-        Gauss | Logistic => OutputRange { lo: 0.0, hi: 1.0 },
+        Gauss => {
+            let a = k(0);
+            Bounds { range: OutputRange { lo: 0.0, hi: 1.0 }, region: a.region, lo_open: true, hi_open: false }
+        }
+        Logistic => {
+            let a = k(0);
+            Bounds { range: OutputRange { lo: 0.0, hi: 1.0 }, region: a.region, lo_open: true, hi_open: true }
+        }
         Tanh => {
             let a = k(0);
-            range_of(a.lo.tanh(), a.hi.tanh())
+            a.with_range(range_of(a.range.lo.tanh(), a.range.hi.tanh()))
         }
-        Abs => range_even(k(0), |v| v),
-        Square => range_even(k(0), |v| v * v),
+        Abs => {
+            let a = k(0);
+            a.closed(range_even(a.range, |v| v))
+        }
+        Square => {
+            let a = k(0);
+            a.closed(range_even(a.range, |v| v * v))
+        }
         Cube => {
             let a = k(0);
-            range_of(a.lo * a.lo * a.lo, a.hi * a.hi * a.hi)
+            a.with_range(range_of(a.range.lo * a.range.lo * a.range.lo, a.range.hi * a.range.hi * a.range.hi))
         }
-        Cosh => range_even(k(0), f64::cosh),
-        Sinh => range_rising(k(0), f64::sinh),
-        Asinh => range_rising(k(0), f64::asinh),
+        Cosh => {
+            let a = k(0);
+            a.closed(range_even(a.range, f64::cosh))
+        }
+        Sinh => {
+            let a = k(0);
+            a.closed(range_rising(a.range, f64::sinh))
+        }
+        Asinh => {
+            let a = k(0);
+            a.closed(range_rising(a.range, f64::asinh))
+        }
         Atanh => {
             let a = k(0);
-            if a.lo >= 1.0 || a.hi <= -1.0 {
+            let r = a.range;
+            a.closed(if r.lo >= 1.0 || r.hi <= -1.0 {
                 ANY_RANGE
-            } else if a.lo == a.hi {
-                range_of(a.lo.atanh(), a.lo.atanh())
+            } else if r.lo == r.hi {
+                range_of(r.lo.atanh(), r.lo.atanh())
             } else {
-                let lo = if a.lo <= -1.0 { f64::NEG_INFINITY } else { atanh_bound(a.lo, next_down) };
-                let hi = if a.hi >= 1.0 {
+                let lo = if r.lo <= -1.0 { f64::NEG_INFINITY } else { atanh_bound(r.lo, next_down) };
+                let hi = if r.hi >= 1.0 {
                     f64::INFINITY
-                } else if a.hi < 0.0 {
-                    atanh_bound(a.hi, next_up).min(0.0)
+                } else if r.hi < 0.0 {
+                    atanh_bound(r.hi, next_up).min(0.0)
                 } else {
-                    atanh_bound(a.hi, next_up)
+                    atanh_bound(r.hi, next_up)
                 };
                 range_of(lo, hi)
-            }
+            })
         }
         Acosh => {
             let a = k(0);
-            if a.hi < 1.0 {
+            let r = a.range;
+            a.closed(if r.hi < 1.0 {
                 ANY_RANGE
             } else {
-                range_rising(OutputRange { lo: a.lo.max(1.0), hi: a.hi }, f64::acosh)
-            }
+                range_rising(OutputRange { lo: r.lo.max(1.0), hi: r.hi }, f64::acosh)
+            })
         }
         Ln => {
             let a = k(0);
-            if a.hi <= 0.0 {
+            let r = a.range;
+            a.closed(if r.hi <= 0.0 {
                 ANY_RANGE
             } else {
-                range_rising(OutputRange { lo: a.lo.max(0.0), hi: a.hi }, f64::ln)
-            }
+                range_rising(OutputRange { lo: r.lo.max(0.0), hi: r.hi }, f64::ln)
+            })
         }
         Sin | Cos => {
             let a = k(0);
-            if a.lo == a.hi && a.lo.is_finite() {
-                let v = if n.op == Sin { a.lo.sin() } else { a.lo.cos() };
+            let r = a.range;
+            a.closed(if r.lo == r.hi && r.lo.is_finite() {
+                let v = if n.op == Sin { r.lo.sin() } else { r.lo.cos() };
                 range_of(v, v)
             } else {
                 OutputRange { lo: -1.0, hi: 1.0 }
-            }
+            })
         }
         // The f64 `PI` lies below pi.
-        Atan2 => OutputRange { lo: -std::f64::consts::PI.next_up(), hi: std::f64::consts::PI.next_up() },
+        Atan2 => {
+            let region = k(0).region || k(1).region;
+            Bounds {
+                region,
+                ..Bounds::plain(OutputRange {
+                    lo: -std::f64::consts::PI.next_up(),
+                    hi: std::f64::consts::PI.next_up(),
+                })
+            }
+        }
         Sqrt => {
             let a = k(0);
-            if a.hi < 0.0 {
-                ANY_RANGE
-            } else {
-                range_of(a.lo.max(0.0).sqrt(), a.hi.sqrt())
-            }
+            let r = a.range;
+            a.closed(if r.hi < 0.0 { ANY_RANGE } else { range_of(r.lo.max(0.0).sqrt(), r.hi.sqrt()) })
         }
         // `erf` keeps the sign of its argument and stays at -1 and 1 once it reaches them, so an
         // end at -1, 0 or 1 holds every value on its side.
         Erf => {
             let a = k(0);
+            let r = a.range;
             let at = |v: f64| if v == f64::INFINITY { 1.0 } else if v == f64::NEG_INFINITY { -1.0 } else { erf(v) };
-            if a.lo == a.hi {
-                range_of(at(a.lo), at(a.lo))
+            a.with_range(if r.lo == r.hi {
+                range_of(at(r.lo), at(r.lo))
             } else {
                 let keep = [-1.0, 0.0, 1.0];
-                range_of(erf_lower(at(a.lo), &keep).max(-1.0), erf_upper(at(a.hi), &keep).min(1.0))
-            }
+                range_of(erf_lower(at(r.lo), &keep).max(-1.0), erf_upper(at(r.hi), &keep).min(1.0))
+            })
         }
         // `erfc` lies in [0, 1] at arguments from 0 up, is 1 on one interval around 0 and stays at
         // 0 and 2 once it reaches them, so an end at 0, 1 or 2 holds every value on its side.
         Erfc => {
             let a = k(0);
+            let r = a.range;
             let at = |v: f64| if v == f64::INFINITY { 0.0 } else if v == f64::NEG_INFINITY { 2.0 } else { erfc(v) };
-            if a.lo == a.hi {
-                range_of(at(a.lo), at(a.lo))
+            a.closed(if r.lo == r.hi {
+                range_of(at(r.lo), at(r.lo))
             } else {
                 let keep = [0.0, 1.0, 2.0];
-                let top = if a.lo >= 0.0 { 1.0 } else { 2.0 };
-                range_of(erf_lower(at(a.hi), &keep), erf_upper(at(a.lo), &keep).min(top))
-            }
+                let top = if r.lo >= 0.0 { 1.0 } else { 2.0 };
+                range_of(erf_lower(at(r.hi), &keep), erf_upper(at(r.lo), &keep).min(top))
+            })
         }
         // `eval` gives 0 for a NaN argument, and a step sits at the threshold 0 on a set
         // of inputs, not at a single input, so the boundary rule must never call it fixed:
         // the range reports a lower bound of -1 (sound, and below every threshold at 0).
         Step => {
             let a = k(0);
-            OutputRange { lo: -1.0, hi: if a.hi > 0.0 { 1.0 } else { 0.0 } }
+            Bounds { region: true, ..Bounds::plain(OutputRange { lo: -1.0, hi: if a.range.hi > 0.0 { 1.0 } else { 0.0 } }) }
         }
         Sign => {
             let a = k(0);
             let at = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
-            OutputRange { lo: at(a.lo), hi: at(a.hi) }
+            Bounds { region: true, ..Bounds::plain(OutputRange { lo: at(a.range.lo), hi: at(a.range.hi) }) }
         }
         Add => {
             let (a, b) = (k(0), k(1));
-            range_of(a.lo + b.lo, a.hi + b.hi)
+            Bounds {
+                range: range_of(a.range.lo + b.range.lo, a.range.hi + b.range.hi),
+                region: a.region || b.region,
+                lo_open: a.lo_open || b.lo_open,
+                hi_open: a.hi_open || b.hi_open,
+            }
         }
         Sub => {
             let (a, b) = (k(0), k(1));
-            range_of(a.lo - b.hi, a.hi - b.lo)
+            Bounds {
+                range: range_of(a.range.lo - b.range.hi, a.range.hi - b.range.lo),
+                region: a.region || b.region,
+                lo_open: a.lo_open || b.hi_open,
+                hi_open: a.hi_open || b.lo_open,
+            }
         }
-        Mul => range_product(k(0), k(1)),
-        Div => range_quotient(k(0), k(1)).unwrap_or(ANY_RANGE),
-        _ => ANY_RANGE,
+        Mul => {
+            let (a, b) = (k(0), k(1));
+            Bounds { region: a.region || b.region, ..Bounds::plain(range_product(a.range, b.range)) }
+        }
+        Div => {
+            let (a, b) = (k(0), k(1));
+            Bounds {
+                region: a.region || b.region,
+                ..Bounds::plain(range_quotient(a.range, b.range).unwrap_or(ANY_RANGE))
+            }
+        }
+        _ => Bounds {
+            region: takes_a_value_on_a_region(n.op) || n.kids.iter().any(|c| range_with(c, free).region),
+            ..Bounds::plain(ANY_RANGE)
+        },
     }
 }
 
 /// #848: the position `1[pred > threshold]` that the output range of a tree fixes.
-/// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range
-/// starts at or above the threshold and ends above it. `None`: the range crosses the
-/// threshold. A range that touches the threshold counts as fixed, so `abs(x)` and
-/// `square(x)` at threshold 0 are `Some(true)`.
+/// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range starts
+/// above the threshold, or starts on it, ends above it, and either no operator of
+/// [`takes_a_value_on_a_region`] is among the operators the value is computed from or its lower
+/// end is a limit of the real function. `None` otherwise. A range that starts on the threshold
+/// is long only when the tree is taken to equal the threshold on a set of inputs of measure zero:
+/// a convention, not a guarantee. So `abs(x)` and `square(x)` at threshold 0 are `Some(true)`,
+/// and `abs(step(x))` and `abs(floor(x))` are `None`.
 pub fn fixed_position(n: &Node, threshold: f64) -> Option<bool> {
-    classify_range(output_range(n), threshold)
+    classify_range(range_with(n, false), threshold)
 }
 
 /// [`fixed_position`] for every value of the constants: `Some` only when no constant
 /// values could make the position depend on the inputs. A constant fit moves the
 /// constants, so a test before the fit may only claim this.
 pub fn fixed_position_for_any_constants(n: &Node, threshold: f64) -> Option<bool> {
-    classify_range(output_range_free_constants(n), threshold)
+    classify_range(range_with(n, true), threshold)
 }
 
-fn classify_range(r: OutputRange, threshold: f64) -> Option<bool> {
+fn classify_range(b: Bounds, threshold: f64) -> Option<bool> {
+    let r = b.range;
     if r.hi <= threshold {
         Some(false)
-    } else if r.lo >= threshold {
+    } else if r.lo > threshold || (r.lo == threshold && (!b.region || b.lo_open)) {
         Some(true)
     } else {
         None
@@ -4502,5 +4628,339 @@ mod tests {
         range_is(&argument, lower, upper);
         let r = output_range(&un(Erfc, argument));
         assert!(r.lo <= low && high <= r.hi, "{r:?} misses {low:e} or {high:e}");
+    }
+
+    /// A row of a plateau table: the tree, the threshold, an input row where the tree equals the
+    /// threshold and an input row where it is above it.
+    type PlateauRow = (Node, f64, [f64; 2], [f64; 2]);
+
+    /// Trees that equal the threshold at one input row and exceed it at another.
+    fn plateau_rows() -> Vec<PlateauRow> {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let (step_x, floor_x) = (|| un(Step, x()), || un(Floor, x()));
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        let pi = std::f64::consts::PI;
+        vec![
+            (un(Abs, step_x()), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Square, step_x()), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, floor_x()), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Sqrt, step_x()), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Greater, x(), c(0.0))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Min, x(), c(0.0))), 0.0, [1.0, 0.0], [-1.0, 0.0]),
+            (un(Abs, un(Sign, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Tanh, un(Abs, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (bin(Mul, un(Abs, step_x()), c(2.0)), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (bin(Sub, c(1.0), step_x()), 0.0, [1.0, 0.0], [-1.0, 0.0]),
+            (bin(Add, c(1.0), un(Abs, step_x())), 1.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Cosh, step_x()), 1.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Exp, un(Abs, step_x())), 1.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Sign, x()), -1.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, un(Ceil, x())), 0.0, [-0.5, 0.0], [0.5, 0.0]),
+            (un(Abs, un(Round, x())), 0.0, [0.3, 0.0], [1.2, 0.0]),
+            (un(Abs, bin(Max, x(), c(0.0))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Less, x(), c(0.0))), 0.0, [1.0, 0.0], [-1.0, 0.0]),
+            (un(Abs, bin(LessOrEqual, x(), c(0.0))), 0.0, [1.0, 0.0], [-1.0, 0.0]),
+            (un(Abs, bin(GreaterOrEqual, x(), c(0.0))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Equal, x(), c(1.0))), 0.0, [2.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(And, x(), y())), 0.0, [-1.0, 1.0], [1.0, 1.0]),
+            (un(Abs, bin(Or, x(), y())), 0.0, [-1.0, -1.0], [1.0, -1.0]),
+            (un(Abs, bin(Xor, x(), y())), 0.0, [1.0, 1.0], [1.0, -1.0]),
+            (un(Abs, un(Not, x())), 0.0, [1.0, 0.0], [-1.0, 0.0]),
+            (un(Abs, node(If, vec![x(), c(1.0), c(0.0)])), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, un(Neg, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Abs, bin(Add, floor_x(), bin(Mul, y(), c(0.0)))), 0.0, [0.5, 1.0], [1.5, 1.0]),
+            (un(Abs, bin(Sub, floor_x(), bin(Mul, y(), c(0.0)))), 0.0, [0.5, 1.0], [1.5, 1.0]),
+            (un(Abs, bin(Mul, floor_x(), y())), 0.0, [0.5, 1.0], [1.5, 1.0]),
+            (un(Abs, bin(Div, floor_x(), y())), 0.0, [0.5, 2.0], [1.5, 2.0]),
+            (un(Sqrt, un(Abs, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Cube, un(Abs, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Sinh, un(Abs, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Asinh, un(Abs, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Atanh, un(Abs, bin(Mul, step_x(), c(0.5)))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Acosh, bin(Add, c(1.0), un(Abs, step_x()))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Ln, bin(Add, c(1.0), un(Abs, step_x()))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (bin(Add, c(1.0), un(Sin, bin(Sub, un(Abs, step_x()), c(half_pi)))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (bin(Add, c(1.0), un(Cos, bin(Add, un(Abs, step_x()), c(pi)))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Atan2, floor_x(), c(1.0))), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Erf, un(Abs, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (bin(Sub, c(1.0), un(Erfc, un(Abs, floor_x()))), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (bin(Sub, c(1.0), un(Gauss, step_x())), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Sub, un(Logistic, step_x()), c(0.5))), 0.0, [-1.0, 0.0], [1.0, 0.0]),
+            (un(Abs, bin(Mod, floor_x(), c(2.0))), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Abs, bin(Pow, floor_x(), c(2.0))), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Abs, un(Tan, floor_x())), 0.0, [0.5, 0.0], [1.5, 0.0]),
+            (un(Abs, node(Between, vec![floor_x(), c(-1.0), c(1.0)])), 0.0, [0.5, 0.0], [1.5, 0.0]),
+        ]
+    }
+
+    #[test]
+    fn fixed_position_plateau_touch_is_not_fixed() {
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = plateau_rows();
+        assert!(rows.len() >= 14 + 12 + 20);
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, t, at, above) in &rows {
+            let text = to_string_exact(tree, &names);
+            let (v_at, v_above) = (eval(tree, at), eval(tree, above));
+            if v_at != *t || !(v_above > *t) {
+                bad.push(format!("{text}: eval {v_at:e} at {at:?} and {v_above:e} at {above:?}, want {t:e} and above"));
+            }
+            for (entry, got) in [
+                ("fixed_position", fixed_position(tree, *t)),
+                ("fixed_position_for_any_constants", fixed_position_for_any_constants(tree, *t)),
+            ] {
+                if got.is_some() {
+                    bad.push(format!("{text} at {t}: {entry} is {got:?}, want None"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} failures: {bad:#?}", bad.len());
+    }
+
+    #[test]
+    fn fixed_position_custom_call_counts_as_a_plateau() {
+        let names = ["x".to_string()];
+        let defs = ["f0(a)=floor(a)", "f1(a)=floor(a)", "f2(a)=floor(a)", "f3(a)=floor(a)"].map(String::from);
+        set_blocks(crate::parse::parse_blocks(&defs).unwrap());
+        let mut got = Vec::new();
+        for slot in [Op::Custom0, Op::Custom1, Op::Custom2, Op::Custom3] {
+            let tree = un(Op::Abs, node(slot, vec![input(0)]));
+            assert_eq!((eval(&tree, &[0.5]), eval(&tree, &[1.5])), (0.0, 1.0));
+            let calls = (fixed_position(&tree, 0.0), fixed_position_for_any_constants(&tree, 0.0));
+            got.push((to_string_exact(&tree, &names), calls));
+        }
+        set_blocks(Vec::new());
+        for (text, calls) in got {
+            assert_eq!(calls, (None, None), "{text}");
+        }
+    }
+
+    #[test]
+    fn fixed_position_isolated_touch_stays_fixed() {
+        use Op::*;
+        let (x, y, z) = (|| input(0), || input(1), || input(2));
+        let c = constant;
+        let names = ["x".to_string(), "y".to_string(), "z".to_string()];
+        let long: Vec<Node> = vec![
+            un(Abs, x()),
+            un(Square, x()),
+            un(Abs, un(Exp, x())),
+            un(Gauss, un(Step, x())),
+            un(Exp, un(Floor, x())),
+            un(Abs, un(Require, x())),
+            un(Abs, un(Constrain, x())),
+            un(Abs, node(Between, vec![x(), y(), z()])),
+            un(Abs, bin(Pow, x(), y())),
+            un(Abs, bin(Mod, x(), y())),
+            un(Abs, un(Tan, x())),
+            un(Abs, bin(Atan2, x(), y())),
+            un(Square, un(Sin, x())),
+            un(Abs, un(Sinh, x())),
+            un(Abs, bin(Sub, x(), y())),
+        ];
+        let mut bad: Vec<String> = Vec::new();
+        for tree in &long {
+            let text = to_string_exact(tree, &names);
+            for (entry, got) in [
+                ("fixed_position", fixed_position(tree, 0.0)),
+                ("fixed_position_for_any_constants", fixed_position_for_any_constants(tree, 0.0)),
+            ] {
+                if got != Some(true) {
+                    bad.push(format!("{text}: {entry} is {got:?}, want Some(true)"));
+                }
+            }
+        }
+        let flat = [(c(0.0), "0"), (un(Neg, un(Gauss, x())), "neg(gauss(x))")];
+        assert_eq!(fixed_position(&flat[0].0, 0.0), Some(false), "{}", flat[0].1);
+        for (tree, text) in &flat[1..] {
+            for got in [fixed_position(tree, 0.0), fixed_position_for_any_constants(tree, 0.0)] {
+                if got != Some(false) {
+                    bad.push(format!("{text}: {got:?}, want Some(false)"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn fixed_position_abs_sign_and_abs_floor_plus_y_are_none() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let trees = [un(Abs, un(Sign, x())), un(Abs, bin(Add, un(Floor, x()), y()))];
+        for tree in &trees {
+            let text = to_string_exact(tree, &["x".to_string(), "y".to_string()]);
+            assert_eq!(fixed_position(tree, 0.0), None, "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, 0.0), None, "{text}");
+        }
+        assert_eq!(eval(&trees[0], &[0.0, 0.0]), 0.0);
+        assert_eq!((eval(&trees[0], &[0.5, 0.0]), eval(&trees[0], &[-0.5, 0.0])), (1.0, 1.0));
+        assert_eq!((eval(&trees[1], &[0.5, 0.0]), eval(&trees[1], &[0.5, 1.0])), (0.0, 1.0));
+    }
+
+    #[test]
+    fn fixed_position_flat_claim_holds_where_a_plateau_sits_below() {
+        use Op::*;
+        let x = || input(0);
+        let rows: Vec<(Node, f64)> = vec![
+            (un(Neg, un(Abs, un(Step, x()))), 0.0),
+            (un(Neg, un(Abs, un(Floor, x()))), 0.0),
+            (un(Neg, un(Square, un(Step, x()))), 0.0),
+            (un(Neg, un(Sqrt, un(Step, x()))), 0.0),
+            (un(Neg, un(Cosh, un(Step, x()))), -1.0),
+        ];
+        let names = ["x".to_string()];
+        for (tree, t) in &rows {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), Some(false), "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, *t), Some(false), "{text}");
+            for v in [-1.0, 0.0, 0.5, 1.5, 2.5] {
+                let value = eval(tree, &[v]);
+                assert!(value <= *t, "{text} is {value} at {v}, above {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator() {
+        use Op::*;
+        let ops = [
+            Add, Sub, Mul, Neg, Abs, Square, Tanh, Erf, Sqrt, Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less,
+        ];
+        let region = [Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less];
+        fn has(n: &Node, ops: &[Op]) -> bool {
+            ops.contains(&n.op) || n.kids.iter().any(|k| has(k, ops))
+        }
+        let mut rng = Mt::new(1641);
+        let rows: Vec<[f64; 2]> = (0..16).map(|_| [rng.range(-3.0, 3.0), rng.range(-3.0, 3.0)]).collect();
+        let names = ["x".to_string(), "y".to_string()];
+        let thresholds = [0.0, 0.5, 1.0];
+        let (mut seen, mut broken) = (0usize, 0usize);
+        let mut bad: Vec<String> = Vec::new();
+        for i in 0..100_000usize {
+            let tree = random_tree_with(&mut rng, 2, &ops, 1 + i % 5, None);
+            let t = thresholds[i % thresholds.len()];
+            if fixed_position(&tree, t) != Some(true) || !has(&tree, &region) {
+                continue;
+            }
+            seen += 1;
+            let hit = rows.iter().find(|row| {
+                let v = eval(&tree, *row);
+                v.is_finite() && v == t
+            });
+            if let Some(row) = hit {
+                broken += 1;
+                if bad.len() < 10 {
+                    bad.push(format!("{} equals {t} at {row:?}", to_string_exact(&tree, &names)));
+                }
+            }
+        }
+        assert!(broken == 0, "{broken} of {seen} long claims have a value on the threshold: {bad:#?}");
+        assert!(seen >= 100, "only {seen} long claims over a tree with a region operator");
+    }
+
+    #[test]
+    fn range_flags_table() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let (t, f) = (true, false);
+        let inf = f64::INFINITY;
+        let e = 1.0f64.exp();
+        let pi = std::f64::consts::PI.next_up();
+        let g = || un(Gauss, x());
+        let step_x = || un(Step, x());
+        // (tree, free constants, lo, hi, lo_open, hi_open, region)
+        let rows: Vec<(Node, bool, f64, f64, bool, bool, bool)> = vec![
+            (x(), f, -inf, inf, t, t, f),
+            (c(2.0), f, 2.0, 2.0, f, f, f),
+            (c(2.0), t, -inf, inf, t, t, f),
+            (c(f64::NAN), f, -inf, inf, t, t, f),
+            (aggregate(AggKind::Mean, Some(0), 0.5), f, 0.5, 0.5, f, f, f),
+            (meta(Complexity, un(Floor, x())), f, 2.0, 2.0, f, f, f),
+            (un(Floor, x()), f, -inf, inf, t, t, t),
+            (un(Require, x()), f, -inf, inf, t, t, f),
+            (un(Step, x()), f, -1.0, 1.0, f, f, t),
+            (un(Step, c(-1.0)), f, -1.0, 0.0, f, f, t),
+            (un(Sign, x()), f, -1.0, 1.0, f, f, t),
+            (un(Exp, x()), f, 0.0, inf, t, t, f),
+            (un(Exp, c(1.0)), f, e, e, f, f, f),
+            (un(Exp, un(Abs, step_x())), f, 1.0, e, f, f, t),
+            (g(), f, 0.0, 1.0, t, f, f),
+            (un(Logistic, x()), f, 0.0, 1.0, t, t, f),
+            (un(Tanh, x()), f, -1.0, 1.0, t, t, f),
+            (un(Erf, x()), f, -1.0, 1.0, t, t, f),
+            (un(Cube, un(Exp, x())), f, 0.0, inf, t, t, f),
+            (un(Neg, un(Exp, x())), f, -inf, 0.0, t, t, f),
+            (un(Neg, g()), f, -1.0, 0.0, f, t, f),
+            (un(Neg, un(Neg, g())), f, 0.0, 1.0, t, f, f),
+            (bin(Add, un(Abs, x()), g()), f, 0.0, inf, t, t, f),
+            (bin(Add, g(), un(Abs, x())), f, 0.0, inf, t, t, f),
+            (bin(Add, un(Logistic, x()), g()), f, 0.0, 2.0, t, t, f),
+            (bin(Add, g(), un(Logistic, x())), f, 0.0, 2.0, t, t, f),
+            (bin(Add, g(), un(Gauss, y())), f, 0.0, 2.0, t, f, f),
+            (bin(Add, un(Abs, step_x()), un(Abs, un(Step, y()))), f, 0.0, 2.0, f, f, t),
+            (bin(Sub, un(Abs, x()), un(Neg, g())), f, 0.0, inf, t, t, f),
+            (bin(Sub, g(), un(Neg, un(Abs, x()))), f, 0.0, inf, t, t, f),
+            (bin(Sub, g(), un(Gauss, y())), f, -1.0, 1.0, t, t, f),
+            (bin(Sub, un(Logistic, x()), un(Abs, y())), f, -inf, 1.0, t, t, f),
+            (bin(Sub, c(1.0), step_x()), f, 0.0, 2.0, f, f, t),
+            (bin(Sub, c(1.0), g()), f, 0.0, 1.0, f, t, f),
+            (bin(Mul, g(), c(2.0)), f, 0.0, 2.0, f, f, f),
+            (bin(Div, c(1.0), g()), f, 1.0, inf, f, t, f),
+            (un(Abs, g()), f, 0.0, 1.0, f, f, f),
+            (un(Square, g()), f, 0.0, 1.0, f, f, f),
+            (un(Cosh, g()), f, 1.0, 1.0f64.cosh(), f, f, f),
+            (un(Sqrt, g()), f, 0.0, 1.0, f, f, f),
+            (un(Sinh, g()), f, 0.0, 1.0f64.sinh().next_up(), f, f, f),
+            (un(Asinh, g()), f, 0.0, 1.0f64.asinh().next_up(), f, f, f),
+            (un(Atanh, g()), f, 0.0, inf, f, t, f),
+            (un(Acosh, bin(Add, c(1.0), un(Exp, x()))), f, 0.0, inf, f, t, f),
+            (un(Ln, bin(Add, c(1.0), un(Exp, x()))), f, 0.0, inf, f, t, f),
+            (un(Sin, g()), f, -1.0, 1.0, f, f, f),
+            (un(Cos, g()), f, -1.0, 1.0, f, f, f),
+            (un(Erfc, x()), f, 0.0, 2.0, f, f, f),
+            (bin(Atan2, x(), y()), f, -pi, pi, f, f, f),
+        ];
+        let names = ["x".to_string(), "y".to_string()];
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, free, lo, hi, lo_open, hi_open, region) in &rows {
+            let b = range_with(tree, *free);
+            let got = (b.range.lo, b.range.hi, b.lo_open, b.hi_open, b.region);
+            if got != (*lo, *hi, *lo_open, *hi_open, *region) {
+                bad.push(format!(
+                    "{}: got {got:?}, want {:?}",
+                    to_string_exact(tree, &names),
+                    (lo, hi, lo_open, hi_open, region)
+                ));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+
+        let sources = [
+            Step, Sign, Floor, Ceil, Round, Min, Max, If, Equal, Less, LessOrEqual, Greater, GreaterOrEqual, And, Or,
+            Xor, Not,
+        ];
+        let computing = [
+            Neg, Exp, Ln, Abs, Sqrt, Sin, Cos, Tan, Sinh, Cosh, Tanh, Logistic, Step, Gauss, Square, Cube, Floor,
+            Ceil, Round, Sign, Erf, Erfc, Asinh, Acosh, Atanh, Add, Sub, Mul, Div, Pow, Mod, Min, Max, Atan2, If,
+            Equal, Less, LessOrEqual, Greater, GreaterOrEqual, And, Or, Xor, Not, Require, Between, Constrain,
+        ];
+        for op in computing {
+            let plain: Vec<Node> = (0..op.arity()).map(input).collect();
+            assert_eq!(range_with(&node(op, plain), false).region, sources.contains(&op), "{op:?}");
+            for i in 0..op.arity() {
+                let kids: Vec<Node> =
+                    (0..op.arity()).map(|j| if j == i { un(Floor, x()) } else { input(j) }).collect();
+                assert!(range_with(&node(op, kids), false).region, "{op:?} with a plateau in argument {i}");
+            }
+        }
+
+        set_blocks(crate::parse::parse_blocks(&["f0(a)=a+1".to_string()]).unwrap());
+        let call = node(Custom0, vec![x()]);
+        let b = range_with(&call, false);
+        set_blocks(Vec::new());
+        assert_eq!((b.range, b.region), (OutputRange { lo: -inf, hi: inf }, true));
     }
 }
