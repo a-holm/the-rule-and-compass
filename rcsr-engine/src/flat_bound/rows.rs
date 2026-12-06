@@ -589,6 +589,52 @@ pub fn settle_slot(
     SlotPlanes { state: SlotState::Settled, enter, stay, undecided, patched_nonfinite }
 }
 
+/// The host patch of one device slot (`CheckRows::settle` in `check_rows_gpu.rs` calls it). `nonfinite` is
+/// the device flag for a certainly non-finite row, `undecided` the listed rows, `enter` and `stay` the device
+/// planes, `rows` the row count of the check. A slot with the flag set is `Inf`; one with more undecided
+/// rows than the list holds is `Unsettled`; otherwise each listed row is resolved with `eval_row` (the CPU
+/// scalar evaluator) and its bits are set, and a patched row that is not finite makes the slot `Inf`.
+///
+/// A plane whose length is not `rows.div_ceil(32)` or a listed row `>= rows` breaks the contract of the
+/// kernel: the slot is `Unsettled` (the full CPU pass) and no bit is written.
+#[allow(clippy::too_many_arguments)]
+pub fn patch_device_slot(
+    nonfinite: bool,
+    undecided_count: usize,
+    undecided: &[u32],
+    mut enter: Vec<u32>,
+    mut stay: Vec<u32>,
+    rows: usize,
+    t: Thresholds,
+    mut eval_row: impl FnMut(usize) -> f64,
+) -> (SlotState, Vec<u32>, Vec<u32>) {
+    if nonfinite {
+        return (SlotState::Inf, enter, stay);
+    }
+    if undecided_count > SLOT_UNDECIDED_CAP {
+        return (SlotState::Unsettled, enter, stay);
+    }
+    let words = rows.div_ceil(32);
+    if enter.len() != words || stay.len() != words || undecided.iter().any(|&row| row as usize >= rows) {
+        return (SlotState::Unsettled, enter, stay);
+    }
+    for &row in undecided {
+        let row = row as usize;
+        let p = eval_row(row);
+        if !p.is_finite() {
+            return (SlotState::Inf, enter, stay);
+        }
+        let bit = 1u32 << (row & 31);
+        if p > t.enter {
+            enter[row >> 5] |= bit;
+        }
+        if p > t.stay {
+            stay[row >> 5] |= bit;
+        }
+    }
+    (SlotState::Settled, enter, stay)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,5 +706,166 @@ mod tests {
         for _ in 0..100_000 {
             check(f64::from_bits(next()), f64::from_bits(next()));
         }
+    }
+
+    /// The device result the kernel contract describes for rows of class `classes`: the non-finite flag,
+    /// the undecided count and list (ascending), and the planes with the decided bits only.
+    fn device_result(classes: &[RowClass]) -> (bool, usize, Vec<u32>, Vec<u32>, Vec<u32>) {
+        let words = classes.len().div_ceil(32);
+        let (mut enter, mut stay) = (vec![0u32; words], vec![0u32; words]);
+        let (mut nonfinite, mut undecided) = (false, Vec::new());
+        for (row, class) in classes.iter().enumerate() {
+            let bit = 1u32 << (row & 31);
+            match class {
+                RowClass::Nonfinite => nonfinite = true,
+                RowClass::Enter => {
+                    enter[row >> 5] |= bit;
+                    stay[row >> 5] |= bit;
+                }
+                RowClass::Stay => stay[row >> 5] |= bit,
+                RowClass::Neither => {}
+                RowClass::Undecided => undecided.push(row as u32),
+            }
+        }
+        (nonfinite, undecided.len(), undecided, enter, stay)
+    }
+
+    #[test]
+    fn patch_device_slot_equals_settle_slot() {
+        use crate::expr::{input, node};
+        let words = compile_check_program(&node(Op::Exp, vec![input(0)]), 1).expect("exp(x0) has a check program");
+        // Per row: far below both thresholds, between them, far above, at the enter threshold, at the stay
+        // threshold, NaN, +inf.
+        let column = |stay_x: f64, kinds: &[u8]| -> Vec<f64> {
+            kinds.iter().map(|k| [-3.0, 0.75, 4.0, 1.0, stay_x, f64::NAN, f64::INFINITY][*k as usize]).collect()
+        };
+        let mut seen = [0usize; 3];
+        let mut check = |stay_x: f64, col: Vec<f64>, vals: Vec<f64>| {
+            let n = col.len();
+            let t = Thresholds { enter: 1.0f64.exp(), stay: stay_x.exp() };
+            let cols = vec![col];
+            let classes: Vec<RowClass> = (0..n).map(|row| classify(row_iv(&words, &|k| cols[k][row]), t)).collect();
+            let (nonfinite, count, listed, enter, stay) = device_result(&classes);
+            let want = settle_slot(&words, &cols, n, t, |row| vals[row]);
+            let mut reversed = listed.clone();
+            reversed.reverse();
+            for list in [&listed, &reversed] {
+                let (state, e, s) = patch_device_slot(nonfinite, count, list, enter.clone(), stay.clone(), n, t, |row| vals[row]);
+                let what = format!("stay_x {stay_x} column {:?} values {vals:?} list {list:?}", cols[0]);
+                assert_eq!(state, want.state, "{what}");
+                if state == SlotState::Settled {
+                    assert_eq!(e, want.enter, "{what}: enter");
+                    assert_eq!(s, want.stay, "{what}: stay");
+                }
+            }
+            match (&want.state, nonfinite) {
+                (SlotState::Settled, _) if count > 0 => seen[0] += 1,
+                (SlotState::Inf, true) => seen[1] += 1,
+                (SlotState::Inf, false) => seen[2] += 1,
+                _ => {}
+            }
+        };
+        let mut seed = 1u64;
+        let mut rng = move || {
+            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        for n in [0usize, 1, 31, 32, 33, 64, 65] {
+            for stay_x in [0.5, 1.0] {
+                let kinds: Vec<u8> = (0..n).map(|i| (i % 5) as u8).collect();
+                let col = column(stay_x, &kinds);
+                let vals = col.iter().map(|x| x.exp()).collect();
+                check(stay_x, col, vals);
+            }
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            check(0.5, vec![1.0], vec![bad]);
+            check(0.5, vec![0.5, 1.0, 1.0], vec![0.5f64.exp(), 1.0f64.exp(), bad]);
+        }
+        for _ in 0..200 {
+            let n = 1 + (rng() % 96) as usize;
+            let stay_x = if rng() % 2 == 0 { 0.5 } else { 1.0 };
+            let nonfinite_rows = rng() % 4 == 0;
+            let bad_values = rng() % 4 == 0;
+            let kinds: Vec<u8> =
+                (0..n).map(|_| if nonfinite_rows && rng() % 16 == 0 { 5 + (rng() % 2) as u8 } else { (rng() % 5) as u8 }).collect();
+            let col = column(stay_x, &kinds);
+            let vals = col
+                .iter()
+                .map(|x| if bad_values && rng() % 8 == 0 { [f64::NAN, f64::INFINITY, f64::NEG_INFINITY][(rng() % 3) as usize] } else { x.exp() })
+                .collect();
+            check(stay_x, col, vals);
+        }
+        assert!(seen.iter().all(|&c| c >= 10), "settled with listed rows, inf by flag, inf by patch: {seen:?}");
+    }
+
+    #[test]
+    fn patch_device_slot_refuses_contract_breaches() {
+        let t = Thresholds::new(1.5, 0.5).unwrap();
+        let rows = 40;
+        let enter = vec![1u32 << 7, 0];
+        let stay = vec![(1u32 << 7) | (1 << 8), 0];
+        let run =|nonfinite: bool, undecided: &[u32], enter: &[u32], stay: &[u32], rows: usize| {
+            let mut calls = 0;
+            let out = patch_device_slot(nonfinite, undecided.len(), undecided, enter.to_vec(), stay.to_vec(), rows, t, |_| {
+                calls += 1;
+                3.0
+            });
+            (out, calls)
+        };
+        let ((state, e, s), calls) = run(false, &[3, 35], &enter, &stay, rows);
+        assert_eq!(state, SlotState::Settled, "the unbroken slot settles");
+        assert_eq!(calls, 2);
+        assert_eq!(e, vec![(1 << 7) | (1 << 3), 1 << 3]);
+        assert_eq!(s, vec![(1 << 7) | (1 << 8) | (1 << 3), 1 << 3]);
+        let breaches: [(&str, Vec<u32>, Vec<u32>, Vec<u32>); 7] = [
+            ("a listed row equal to rows", vec![3, 40], enter.clone(), stay.clone()),
+            ("a listed row equal to rows + 31", vec![71], enter.clone(), stay.clone()),
+            ("a listed row u32::MAX", vec![u32::MAX], enter.clone(), stay.clone()),
+            ("an enter plane with one word more", vec![3], vec![enter[0], 0, 0], stay.clone()),
+            ("a stay plane with one word less", vec![3], enter.clone(), vec![stay[0]]),
+            ("an enter plane with one word less", vec![3], vec![enter[0]], stay.clone()),
+            ("a stay plane with one word more", vec![3], enter.clone(), vec![stay[0], 0, 0]),
+        ];
+        for (what, undecided, enter_in, stay_in) in breaches {
+            let ((state, e, s), calls) = run(false, &undecided, &enter_in, &stay_in, rows);
+            assert_eq!(state, SlotState::Unsettled, "{what}");
+            assert_eq!((e, s), (enter_in, stay_in), "{what}: planes are the inputs");
+            assert_eq!(calls, 0, "{what}: no row is evaluated");
+        }
+        let ((state, e, s), calls) = run(false, &[0], &[], &[], 0);
+        assert_eq!((state, e, s, calls), (SlotState::Unsettled, vec![], vec![], 0), "row 0 of zero rows");
+        let ((state, e, s), calls) = run(true, &[40], &enter, &stay, rows);
+        assert_eq!((state, e, s, calls), (SlotState::Inf, enter.clone(), stay.clone(), 0), "the flag is tested before the contract");
+        let ((state, e, s), calls) = run(false, &[], &[], &[], 0);
+        assert_eq!((state, e, s, calls), (SlotState::Settled, vec![], vec![], 0), "zero rows, empty list");
+    }
+
+    #[test]
+    fn patch_device_slot_cap_is_strict() {
+        let t = Thresholds::new(1.5, 0.5).unwrap();
+        let rows = SLOT_UNDECIDED_CAP + 1;
+        let words = rows.div_ceil(32);
+        let list: Vec<u32> = (0..SLOT_UNDECIDED_CAP as u32).collect();
+        let mut calls = 0;
+        let (state, e, s) = patch_device_slot(false, SLOT_UNDECIDED_CAP, &list, vec![0; words], vec![0; words], rows, t, |_| {
+            calls += 1;
+            3.0
+        });
+        assert_eq!(state, SlotState::Settled);
+        assert_eq!(calls, SLOT_UNDECIDED_CAP);
+        let ones = |plane: &[u32]| plane.iter().map(|w| w.count_ones() as usize).sum::<usize>();
+        assert_eq!((ones(&e), ones(&s)), (SLOT_UNDECIDED_CAP, SLOT_UNDECIDED_CAP));
+        let mut calls = 0;
+        let (state, e, s) = patch_device_slot(false, SLOT_UNDECIDED_CAP + 1, &list, vec![0; words], vec![0; words], rows, t, |_| {
+            calls += 1;
+            3.0
+        });
+        assert_eq!(state, SlotState::Unsettled);
+        assert_eq!(calls, 0);
+        assert_eq!((ones(&e), ones(&s)), (0, 0));
     }
 }
