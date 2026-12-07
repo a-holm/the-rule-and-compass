@@ -722,7 +722,8 @@ fn matched_null_p_never_below_exact_floor() {
         assert_eq!(n.matched_distinct_shifts, 30);
         let r = &n.matched_exposure_random;
         assert!(r.p_mean >= floor - 1e-12, "seed {k}: p_mean {}", r.p_mean);
-        assert!(r.p_sharpe >= floor - 1e-12, "seed {k}: p_sharpe {}", r.p_sharpe);
+        assert_eq!(r.p_sharpe.is_nan(), n.observed_sharpe.is_nan(), "seed {k}: p_sharpe {} observed {}", r.p_sharpe, n.observed_sharpe);
+        assert!(r.p_sharpe.is_nan() || r.p_sharpe >= floor - 1e-12, "seed {k}: p_sharpe {}", r.p_sharpe);
     }
 }
 
@@ -739,3 +740,21 @@ fn matched_null_sampling_branch_is_pinned() {
 const BLOCK_PERM_B30: [u64; 4] = [4602388264357977848, 4602388264357977848, 4548745437637662912, 4585961248428280373];
 const BLOCK_PERM_B20: [u64; 4] = [4602249904922421150, 4602249904922421150, 4530201858545230306, 4568205707870370421];
 const SAMPLING_PIN: [u64; 4] = [4598818590920615058, 4597746305295050654, 4547137172224071350, 4585103290288551041];
+
+#[test]
+fn flat_book_has_null_p_sharpe() {
+    let t = panel(600, 3);
+    let mut s = panel_spec(600);
+    s.expression = "x - 5".to_string();
+    s.candidates = Vec::new();
+    s.threshold_fixed = Some(0.0);
+    let mut o = ProtocolOptions::default();
+    o.null_draws = 99;
+    let r = walkforward::run_table_with(&t, &s, "t", &o).unwrap();
+    let json = r.json();
+    let at = json.find("\"block_permutation\":{").expect("block_permutation row");
+    let end = json[at..].find('}').unwrap();
+    let row = &json[at..at + end + 1];
+    assert!(row.contains("\"p_sharpe\":null"), "{row}");
+    assert!(row.contains("\"p_mean\":1,"), "{row}");
+}
