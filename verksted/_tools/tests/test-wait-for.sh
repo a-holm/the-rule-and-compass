@@ -45,6 +45,17 @@ check timeout-dir-polls "$(polls)" 1
 vclock_reset; w --log "$T/b.log" --timeout 0 > /dev/null; check timeout-zero "$?" 124
 check timeout-zero-polls "$(polls)" 0
 
+# timeout-callers: the timeout is exit 124 with no output; a caller that ends in "; true" or pipes into tail shows exit 0
+vclock_reset
+: > "$T/tc.log"
+out=$(w --log "$T/tc.log" --timeout 3 2>&1); check timeout-callers-bare-rc "$?" 124
+check timeout-callers-bare-out "$out" ''
+out=$( { w --log "$T/tc.log" --timeout 3; true; } 2>&1); check timeout-callers-true-rc "$?" 0
+check timeout-callers-true-out "$out" ''
+out=$(w --log "$T/tc.log" --timeout 3 2>&1 | tail -n 1; echo "${PIPESTATUS[0]}")
+check timeout-callers-tail-wait-for-rc "$out" 124
+rc=$(set +o pipefail; w --log "$T/tc.log" --timeout 3 > /dev/null 2>&1 | tail -n 1 > /dev/null; echo $?); check timeout-callers-tail-rc "$rc" 0
+
 # a shell that waits on nothing else cannot be held by another process name
 check no-pgrep "$(grep -vE '^\s*#' "$W" | grep -cE 'pgrep|pkill|ps ')" 0
 
