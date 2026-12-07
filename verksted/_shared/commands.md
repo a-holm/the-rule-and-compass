@@ -26,7 +26,7 @@ cd "$W/$(verksted/_tools/crate-dir.sh "$W")"
 
 `GATES`, `MACHINE_SCRIPTS`, `SANITIZER` and `CUDA_ARCH` come from `machine.md` (`_shared/local.md`); a missing key stops the script with exit 2. Logs go to `$G/issue$N-<what>.log`. `B` is the build slot, `L` the test lock; use them through `rc-run.sh`. Every `RCSR_*` override is listed in `lib.sh`.
 
-Data and run variables: `DATA`, `STORE`, `ENRICHED`, `MEMBERSHIP`, `TARGET`, `LABEL`. Memory file: `MEM`. Their values come from `../setup/questionnaire.md` or the dispatcher.
+Data and run variables: `DATA`, `STORE`, `ENRICHED`, `MEMBERSHIP`, `TARGET`, `LABEL`; their values come from the dispatcher. `DATA_ROOT` (the root of the data stores), `MEM` (the integration state file) and `NOTES_DIR` (the research notes folder) are keys of `machine.md`.
 
 ## Check a stage
 
@@ -88,8 +88,8 @@ rm "$STREAMING"
 ## Full gate (once, on the integration tip)
 
 ```sh
-verksted/_tools/gate.sh "$WT/integration-gpu-hardening" <tag>   # logs: $G/<tag>-{cpu,cuda,bench}.log
-verksted/_tools/formal.sh "$WT/integration-gpu-hardening" <tag>   # the Lean checks of epic #1472; log $G/<tag>-formal.log; exit 3 without ELAN_BIN, the toolchain or (with formal/math or formal/float) shared Lake packages, no skip mode
+verksted/_tools/gate.sh "<integration worktree under $WT>" <tag>   # logs: $G/<tag>-{cpu,cuda,bench}.log
+verksted/_tools/formal.sh "<integration worktree under $WT>" <tag>   # the Lean checks of epic #1472; log $G/<tag>-formal.log; exit 3 without ELAN_BIN, the toolchain or (with formal/math or formal/float) shared Lake packages, no skip mode
 verksted/_tools/bulk-mutants.sh prepare "$S"   # seeded-fault measurement of the bulk vector count (docs/formal-verification.md, Choice of the bulk vector count); scratch dir only, no gate step; commands: bulk-mutants.sh -h
 verksted/_tools/formal-packages.sh <worktree> [math|float]   # links formal/<package>/.lake/packages (default math) to the shared directory of LEAN_PACKAGES; exit 3 prints the network commands
 ```
@@ -174,7 +174,7 @@ git ls-files '*.py'                                                             
 
 ## GPU safety
 
-The build selects the newest CUDA 13 toolkit by rule (`docs/gpu-backend.md`); the sanitizer is `$SANITIZER` (`machine.md`); the system 12.0 `compute-sanitizer` cannot attach on this driver.
+The sanitizer is `$SANITIZER` (`machine.md`): the compute-sanitizer that attaches on the installed driver; the system default may not.
 
 ```sh
 verksted/_tools/sanitize.sh "$W" "$N" memcheck --test <file> -- <filter>    # builds, then runs under compute-sanitizer through the lock; exit 0 before any plain GPU run
