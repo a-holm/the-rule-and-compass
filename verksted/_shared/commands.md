@@ -146,7 +146,7 @@ The word list lives outside git (`$RCSR_BANNED_WORDS`, else `~/.config/rcsr/bann
 
 ```sh
 verksted/_tools/verifier-check.sh <pr> --claims <file>             # read-only evidence check before the merge
-gh pr merge <pr> --squash --delete-branch --subject "fix(area): subject (#<pr>)" --body-file <file>
+gh pr merge <pr> --squash --delete-branch --match-head-commit <head sha> --subject "fix(area): subject (#<pr>)" --body-file <file>
 gh pr view <pr> --json state,mergeCommit
 ```
 
