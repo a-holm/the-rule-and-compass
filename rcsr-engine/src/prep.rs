@@ -560,10 +560,16 @@ fn parse_source_bytes(
     if src.path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("zip")) == Some(true) {
         let archive = zip::ZipArchive::from_bytes(bytes)
             .map_err(|e| format!("{}: {}", src.path.display(), e))?;
-        for (name, bytes) in archive.read_extension(".csv")? {
+        for (name, bytes) in archive
+            .read_extension(".csv")
+            .map_err(|e| format!("{}: {}", src.path.display(), e))?
+        {
             texts.push((name.clone(), String::from_utf8_lossy(&bytes).to_string()));
         }
-        for (name, bytes) in archive.read_extension(".txt")? {
+        for (name, bytes) in archive
+            .read_extension(".txt")
+            .map_err(|e| format!("{}: {}", src.path.display(), e))?
+        {
             texts.push((name.clone(), String::from_utf8_lossy(&bytes).to_string()));
         }
         if texts.is_empty() {

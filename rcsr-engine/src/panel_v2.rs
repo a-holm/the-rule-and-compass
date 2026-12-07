@@ -264,7 +264,9 @@ fn decode_bytes_excluding(path: &Path, symbol: &str, bytes: Vec<u8>, exclude: Op
         .unwrap_or(false);
     if is_zip {
         let archive = zip::ZipArchive::from_bytes(bytes).map_err(|e| format!("{}: {}", name, e))?;
-        let entries = archive.read_extension(".csv")?;
+        let entries = archive
+            .read_extension(".csv")
+            .map_err(|e| format!("{}: {}", name, e))?;
         if entries.is_empty() {
             return Err(format!("{}: ZIP has no .csv entry", name));
         }
