@@ -83,7 +83,9 @@ CVT cell count `K` (`2..=512`; `K = 512` is the design size) and
   initialised deterministically from a Halton (2,3) sequence and updated by
   Lloyd steps over the descriptors actually visited (every 8 `record` calls,
   4 iterations, bounded 4096-descriptor sample). Existing cell elites are
-  re-assigned to the moved centroids; their local fronts are preserved.
+  re-inserted, in cell order, into the cell of their moved centroid under the cell
+  rule; an elite that an elite of another old cell dominates is dropped, so every
+  cell stays a local front.
 * Each occupied cell holds a **bounded local Pareto front over `(error, cost)`**
   with the same ε-dominance rule as the global archive. Insertion is
   deterministic: fixed island/population/archive order, dominated candidates

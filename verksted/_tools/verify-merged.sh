@@ -5,6 +5,7 @@
 # Merged-tree checks of the verifier (rules 56 and 68, routine 08_close/stages/01_verifier). The worktree $WT/verifier-<PR> is created, or
 # reused, detached at origin/$BASE. Without --tip the PR head is merged into it with `git merge --no-ff --no-commit` (a conflict prints
 # `conflict: <file>` per file, aborts the merge and exits 1 before any build). With --tip the worktree stays at the base tip, for the check after the merge.
+# A reused worktree must be clean, except for untracked files under a formal/.../.lake/ directory (the Lean build cache), which the check ignores.
 # One `rc-run.sh build` job (CPU, log $G/verifier<PR>-merged.log or -tip.log) runs every selected check and keeps going after a red one:
 #   --lints     cargo test of the lint set (lints.sh --tree) and of the verksted-check crate
 #   --build     cargo test --release --no-run
@@ -14,9 +15,9 @@
 # --done aborts an unfinished merge and removes the worktree (nothing else); a missing worktree prints `already gone`. With --out <dir> it first requires
 # verification.md, report.md and check.md, each non-empty, in <dir> and otherwise exits 1 naming the missing files without removing anything (the verifier record
 # lives in <dir>, never in the worktree). Without --out nothing is checked.
-# The job runs under rc-run.sh --timeout 3000 and can outlive a short caller timeout: start it once and wait for it with one long tracked wait (wait-for.sh --log <log> --pattern RC_DONE).
+# The job runs under rc-run.sh --timeout $VERIFY_MERGED_TIMEOUT (machine key, whole seconds above 0) and can outlive a short caller timeout: start it once and wait for it with one long tracked wait (wait-for.sh --log <log> --pattern RC_DONE).
 # --worktree names another path; a path outside $WT is refused.
-# Exit: 0 green; 1 red, conflict or setup failure; 2 usage; 3 the same job already runs (rc-run.sh); 75 the build slot gave up (rc-run.sh).
+# Exit: 0 green; 1 red, conflict or setup failure; 2 usage or a missing VERIFY_MERGED_TIMEOUT; 3 the same job already runs (rc-run.sh); 75 the build slot gave up (rc-run.sh).
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 RC_RUN=$(dirname "${BASH_SOURCE[0]}")/rc-run.sh
@@ -50,6 +51,11 @@ else
   [ -z "$out" ] || bad_usage "--out belongs to --done"
   [ "$checks" -gt 0 ] || bad_usage "select at least one of --lints, --build, --goldens, --walk"
 fi
+if [ "$done_" -eq 0 ]; then
+  timeout_s=$(machine_key VERIFY_MERGED_TIMEOUT) || exit 2
+  case "$timeout_s" in *[!0-9]*) fail "VERIFY_MERGED_TIMEOUT must be whole seconds" ;; esac
+  [ "$timeout_s" -gt 0 ] 2> /dev/null || fail "VERIFY_MERGED_TIMEOUT must be whole seconds above 0"
+fi
 w=${w:-$WT/verifier-$pr}
 wt_real=$(realpath -m -- "$WT")
 w_real=$(realpath -m -- "$w")
@@ -79,10 +85,12 @@ if [ "$done_" -eq 1 ]; then
   exit 0
 fi
 
+need_base || exit 2
 git -C "$RCSR_ROOT" fetch -q origin || fail "git fetch origin failed"
 if [ -e "$w" ]; then
   ! in_merge || git -C "$w" merge --abort || fail "cannot abort the merge in $w"
-  [ -z "$(git -C "$w" status --porcelain)" ] || fail "$w is not clean"
+  dirty=$(git -C "$w" status --porcelain --untracked-files=all | grep -vE '^\?\? formal/(.*/)?\.lake/')
+  [ -z "$dirty" ] || fail "$w is not clean"
   git -C "$w" checkout -q --detach "origin/$BASE" || fail "cannot check out origin/$BASE in $w"
 else
   git -C "$RCSR_ROOT" worktree add -q --detach "$WT/${w#"$wt_real"/}" "origin/$BASE" || fail "cannot create $w"
@@ -141,7 +149,7 @@ exit \$rc"
 
 tag=merged
 [ "$tip" -eq 0 ] || tag=tip
-"$RC_RUN" build "$w" "verifier$pr" "$tag" --timeout 3000 -- bash -c "$script" > /dev/null
+"$RC_RUN" build "$w" "verifier$pr" "$tag" --timeout "$timeout_s" -- bash -c "$script" > /dev/null
 rc=$?
 log=$(log_path "verifier$pr" "$tag")
 echo "log: $log"

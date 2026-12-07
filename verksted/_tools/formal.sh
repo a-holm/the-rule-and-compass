@@ -28,6 +28,7 @@ CORE=$F/core
 log=$D/$T-formal.log
 : > "$log"
 
+jobs=$(machine_key BUILD_JOBS) || exit 2
 ELAN=${RCSR_ELAN_BIN:-}
 [ -n "$ELAN" ] || ELAN=$(machine_key ELAN_BIN) || { echo "formal: machine key ELAN_BIN is not set (the directory that holds lake and elan)" >&2; exit 3; }
 [ -x "$ELAN/lake" ] && [ -x "$ELAN/elan" ] || { echo "formal: no lake or elan in $ELAN (machine key ELAN_BIN)" >&2; exit 3; }
@@ -108,7 +109,7 @@ run golden "'$check' '$F'/vectors/golden/*.vec"
 vec=$(mktemp -d "$D/$T-formal-vec.XXXXXX")
 trap 'rm -rf "$vec"' EXIT
 seed=$((16#$(git -C "$W" rev-parse HEAD | cut -c1-15)))
-run bulk-build "cd '$C' && CARGO_BUILD_JOBS=2 timeout -k $KILL_AFTER 5400 cargo build --release --bin rcsr-formal-vectors"
+run bulk-build "cd '$C' && CARGO_BUILD_JOBS=$jobs timeout -k $KILL_AFTER 5400 cargo build --release --bin rcsr-formal-vectors"
 run bulk-write "'$C/target/release/rcsr-formal-vectors' --bulk '$vec' --count 400000 --seed $seed"
 run bulk "'$check' '$vec'/*.vec"
 

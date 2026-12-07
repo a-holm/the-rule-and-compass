@@ -4615,6 +4615,16 @@ mod fixed_position_tests {
         let abs_x = node(Op::Abs, vec![input(0)]);
         assert_eq!(fixed_position_json(fixed_position(&abs_x, &spec)), "\"long\"");
     }
+
+    #[test]
+    fn fixed_position_json_is_flat_for_a_cancelled_difference_and_null_for_a_shared_input_touch() {
+        let spec = TradingSpec::default();
+        let x = || input(0);
+        let abs = |a: crate::expr::Node| node(Op::Abs, vec![a]);
+        let sub = |a: crate::expr::Node, b: crate::expr::Node| node(Op::Sub, vec![a, b]);
+        assert_eq!(fixed_position_json(fixed_position(&abs(sub(x(), x())), &spec)), "\"flat\"");
+        assert_eq!(fixed_position_json(fixed_position(&abs(sub(abs(x()), x())), &spec)), "null");
+    }
 }
 
 #[cfg(test)]

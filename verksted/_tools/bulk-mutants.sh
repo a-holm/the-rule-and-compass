@@ -28,7 +28,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LIST=${RCSR_MUTANT_LIST:-$HERE/bulk-mutants.list}
-CPUS=${RCSR_CPUS:-2,3,6,7}
+CPUS=${RCSR_CPUS:-}
 LEAN_IMPORTS='import RcsrCore.Prim
 import RcsrCore.F64
 import RcsrCore.ErrorOrder
@@ -43,6 +43,7 @@ import RcsrCore.Lockbox
 import RcsrCore.Cpcv'
 
 source "$HERE/lib.sh"
+need_cpus() { [ -n "$CPUS" ] || CPUS=$(machine_key PIN_CORES_BUILD) || exit 2; }
 crate_name() { basename "$(crate_dir "$1")"; }
 
 die() { echo "bulk-mutants: $1" >&2; exit "${2:-1}"; }
@@ -416,16 +417,16 @@ case ${1:-} in
   *) [ -d "${2:-}/tree" ] && { CRATE=$(crate_name "$2/tree"); export CRATE; } ;;
 esac
 case ${1:-} in
-  validate) shift; cmd_validate "$@" ;;
+  validate) shift; need_cpus; cmd_validate "$@" ;;
   summary) shift; cmd_summary "$@" ;;
-  time) shift; cmd_time "$@" ;;
-  time-table) shift; cmd_time_table "$@" ;;
-  lean-build) shift; RCSR_IMPORTS=$LEAN_IMPORTS cmd_lean_build "$@" ;;
-  lean-scan) shift; cmd_lean_scan "$@" ;;
+  time) shift; need_cpus; cmd_time "$@" ;;
+  time-table) shift; need_cpus; cmd_time_table "$@" ;;
+  lean-build) shift; need_cpus; RCSR_IMPORTS=$LEAN_IMPORTS cmd_lean_build "$@" ;;
+  lean-scan) shift; need_cpus; cmd_lean_scan "$@" ;;
   list) cmd_list ;;
   apply) shift; apply_rust "${1:?usage: apply <tree>}" ;;
   prepare) shift; cmd_prepare "$@" ;;
-  scan) shift; cmd_scan "$@" ;;
+  scan) shift; need_cpus; cmd_scan "$@" ;;
   table) shift; cmd_table "$@" ;;
   -h|--help) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | grep '^#' | sed 's/^# \{0,1\}//' ;;
   *) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | grep '^#' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;

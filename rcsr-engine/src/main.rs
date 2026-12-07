@@ -586,7 +586,11 @@ DATA PREPARATION (all opt-in; defaults reproduce a plain mean/std run):
                              the ledger it names is re-hashed (mismatch: exit 3); a --lockbox
                              range overlapping it is refused (exit 2)
   --lockbox <START,END|none>
-                             locked test (UTC, half-open). Order: this flag, the range
+                             locked test (UTC, half-open). START and END are epoch
+                             seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible
+                             date or clock, another form, or an 8-digit compact date such
+                             as 20300601 is refused (exit 2).
+                             Order: this flag, the range
                              declared with the data (<data>.manifest.json, .schema.json,
                              .enrich.json or <csv>.lockbox.json), else the protocol
                              default 2025-07-01,2026-07-01. On undeclared data the flag adds to the default. A flag that does not cover
@@ -2547,6 +2551,8 @@ impl DevSink {
             prune_accepted: outcome.prune.accepted,
             prune_s: outcome.prune.seconds,
             fit_refit_s: outcome.gpu.as_ref().map(|g| g.ledger.refit_s()),
+            fit_refit_busy_min_s: outcome.gpu.as_ref().map(|g| g.ledger.refit_busy_min_s()),
+            fit_refit_busy_max_s: outcome.gpu.as_ref().map(|g| g.ledger.refit_busy_max_s()),
             eval_check_s: outcome.gpu.as_ref().map(|g| g.ledger.eval_check().seconds()),
             eval_check_full_passes: outcome.gpu.as_ref().map(|g| g.ledger.eval_check().full_passes),
             fit_refits: outcome.gpu.as_ref().map(|g| g.fit_refits),
@@ -12266,7 +12272,9 @@ OPTIONS:
                              symbols; p is null under 20 distinct shifts; with
                              D <= B distinct shifts all D are evaluated once and
                              p = (1+count)/(D+1))
-                             (default 0 = off); p = (1+count)/(B+1)
+                             (default 0 = off); p = (1+count)/(B+1); a p is null
+                             when its statistic is undefined, and draws that are
+                             not finite are left out of the count and of B
   --trials <N>               total trials behind the candidates, the N of the
                              DSR. Default: the run's candidates_evaluated when a
                              window is in sample (the front size when the run has no
@@ -12294,7 +12302,11 @@ OPTIONS:
                              the ledger it names is re-hashed (mismatch: exit 3); a --lockbox
                              range overlapping it is refused (exit 2)
   --lockbox <START,END|none>
-                             locked test, UTC half-open. Order: this flag, the range
+                             locked test, UTC half-open. START and END are epoch
+                             seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible
+                             date or clock, another form, or an 8-digit compact date such
+                             as 20300601 is refused (exit 2).
+                             Order: this flag, the range
                              declared with --data (store manifest, schema or sidecar),
                              else the protocol default 2025-07-01,2026-07-01. On undeclared
                              data a flag adds to the default. A flag

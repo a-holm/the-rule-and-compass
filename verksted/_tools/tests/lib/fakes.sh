@@ -5,6 +5,9 @@
 # A script test never reaches the real machine directory: a test that needs one sets RCSR_MACHINE_DIR itself.
 export RCSR_MACHINE_DIR=/nonexistent-machine-dir
 export RCSR_TEST_LOCK=/nonexistent-machine-dir/full-suite.lock
+FIFO_LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fifo.sh
+export FIFO_LIB
+. "$FIFO_LIB"
 
 # fake_timeout <dir>: <dir>/timeout appends "<limit> <cmd...>" to $FAKE_TIMEOUT_LOG and the -k value, when given, to
 # $FAKE_TIMEOUT_LOG.kill. A command named hang stands for one that never ends: exit 124 without running it. Any other
@@ -67,15 +70,20 @@ FAKE
   chmod +x "$1/sleep"
 }
 
+# hold_ready: reads the holder's first line from $HOLD_FD, waiting at most FIFO_WAIT seconds (default 30). Returns 0 when it is ready.
+hold_ready() {
+  local line=
+  read -t "${FIFO_WAIT:-30}" -r line <&"$HOLD_FD"
+  [ "$line" = ready ]
+}
+
 # hold <commands>: runs <commands> in a process substitution, then prints ready and execs the blocker there, so the
 # holder keeps its cwd, its locks and its pid. Sets HOLD_PID and HOLD_FD. Returns 0 once the holder printed ready,
-# 1 when it ended first (read sees end of file). No deadline either way.
+# 1 when it ended first (end of file) or printed nothing within FIFO_WAIT seconds.
 hold() {
   exec {HOLD_FD}< <(eval "$1" && echo ready && exec sleep infinity)
   HOLD_PID=$!
-  local line=
-  read -r line <&"$HOLD_FD"
-  [ "$line" = ready ]
+  hold_ready
 }
 release() {
   kill "$HOLD_PID" 2> /dev/null
@@ -85,13 +93,14 @@ release() {
 }
 
 # fake_blocking_sleep <dir>: <dir>/sleep tells the test that the caller reached its first sleep (a line in the fifo
-# $FAKE_READY), then blocks until a line arrives in the fifo $FAKE_GO. A test uses it to hold one wait-for.sh process
+# $FAKE_READY), then blocks until a line arrives in the fifo $FAKE_GO (exit 98 after FIFO_WAIT seconds). The test body made both with fifo_make. A test uses it to hold one wait-for.sh process
 # at a known point while it starts a second one.
 fake_blocking_sleep() {
   cat > "$1/sleep" <<'FAKE'
 #!/usr/bin/env bash
-echo ready > "${FAKE_READY:?}"
-read -r _ < "${FAKE_GO:?}"
+. "$FIFO_LIB"
+fifo_put "${FAKE_READY:?}" ready
+fifo_line "${FAKE_GO:?}" || { echo "fifo-timeout: blocking sleep got no go line" >&2; exit 98; }
 FAKE
   chmod +x "$1/sleep"
 }
@@ -100,10 +109,10 @@ FAKE
 FAKE_LIB_KEYS=$'- GATES: /nonexistent-gates\n- MACHINE_SCRIPTS: /nonexistent-machine-dir\n- SANITIZER: /nonexistent-sanitizer/compute-sanitizer\n- CUDA_ARCH: sm_86\n'
 
 # fake_machine <dir> <local dir>: <dir>/taskset records its mask argument (the value after -c) in "<dir>/taskset.mask" and runs the
-# rest; <local dir>/machine.md holds the pin keys rc-run.sh reads (PIN_CORES_BUILD 0,1 and PIN_CORES_BUSY 0).
+# rest; <local dir>/machine.md holds the keys rc-run.sh reads (PIN_CORES_BUILD 0,1, PIN_CORES_BUSY 0, BUILD_JOBS 2).
 fake_machine() {
   printf '#!/usr/bin/env bash\necho "$2" >> %q\nshift 2\nexec "$@"\n' "$1/taskset.mask" > "$1/taskset"
   chmod +x "$1/taskset"
   mkdir -p "$2"
-  printf -- '%s- PIN_CORES_BUILD: 0,1\n- PIN_CORES_BUSY: 0\n' "$FAKE_LIB_KEYS" > "$2/machine.md"
+  printf -- '%s- PIN_CORES_BUILD: 0,1\n- PIN_CORES_BUSY: 0\n- BUILD_JOBS: 2\n' "$FAKE_LIB_KEYS" > "$2/machine.md"
 }

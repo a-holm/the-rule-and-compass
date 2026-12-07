@@ -720,8 +720,9 @@ impl QdArchive {
     }
 
     /// One deterministic Lloyd step after enough observations. Existing cell
-    /// elites are re-assigned to the new nearest centroid; their `(error, cost)`
-    /// fronts are preserved.
+    /// elites are re-inserted, in cell order, into the cell of their moved
+    /// centroid under the cell rule; an elite that an elite of another old cell
+    /// dominates is dropped, so every cell stays a local front.
     pub fn recenter(&mut self) -> bool {
         if self.mode != QdMode::Cvt || self.observed.len() < CVT_UPDATE_MIN {
             return false;
@@ -750,9 +751,8 @@ impl QdArchive {
             }
         }
         if moved {
-            // Re-assign existing elites to the moved centroids without losing
-            // their local Pareto fronts. The centroid copy ends the mutable
-            // borrow of `self.cells` before the rebuild.
+            // Re-insert existing elites under the cell rule. The centroid copy ends
+            // the mutable borrow of `self.cells` before the rebuild.
             let centroids = self.centroids.clone();
             let mut rebuilt: Vec<QdCell> = vec![QdCell::default(); k];
             let mut all: Vec<QdEntry> = Vec::new();
@@ -761,17 +761,7 @@ impl QdArchive {
             }
             for e in all {
                 let ix = nearest_in(&centroids, e.descriptor);
-                rebuilt[ix].entries.push(e);
-            }
-            for cell in &mut rebuilt {
-                cell.entries.sort_by(|a, b| {
-                    a.cost
-                        .total_cmp(&b.cost)
-                        .then(crate::error_order::cmp_error(a.error, b.error))
-                });
-                while cell.entries.len() > self.cell_cap {
-                    cell.entries.remove(cell.entries.len() / 2);
-                }
+                rebuilt[ix].insert(e, self.cell_cap);
             }
             self.cells = rebuilt;
         }
@@ -1941,5 +1931,59 @@ mod tests {
         full.insert_descriptor(&tree(1, 0.0), 2.0, 3.0, d);
         let err = QdArchive::new(4, 1).restore(full.state()).unwrap_err();
         assert!(err.contains("more than the cell cap 1"), "{err}");
+    }
+
+    fn dominated_pairs(q: &QdArchive) -> usize {
+        let mut n = 0;
+        for cell in &q.cells {
+            for (i, a) in cell.entries.iter().enumerate() {
+                for (j, b) in cell.entries.iter().enumerate() {
+                    if i != j && QdCell::dominates(a, b) {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn recenter_keeps_each_cell_an_antichain() {
+        let mut q = QdArchive::new_cvt(2, 4);
+        let a = constant(1.0);
+        let b = constant(2.0);
+        let filler = constant(3.0);
+        assert!(q.insert_descriptor(&a, 1.0, 1.0, Descriptor { usage: 0.5, skew: 1.0 / 3.0 }));
+        assert!(q.insert_descriptor(&b, 2.0, 2.0, Descriptor { usage: 0.3, skew: 0.6 }));
+        for _ in 0..40 {
+            q.insert_descriptor(&filler, 10.0, 10.0, Descriptor { usage: 0.0, skew: 1.0 });
+        }
+        assert_eq!(dominated_pairs(&q), 0);
+        assert!(q.recenter());
+        assert_eq!(dominated_pairs(&q), 0);
+        assert_eq!(q.cells[0].entries.len(), 1);
+        assert_eq!(q.cells[0].entries[0].error, 1.0);
+        assert_eq!(q.cells[0].entries[0].cost, 1.0);
+        assert_eq!(expr::structural_hash(&q.cells[0].entries[0].tree), expr::structural_hash(&a));
+    }
+
+    #[test]
+    fn recenter_preserves_the_antichain_on_random_archives() {
+        const ERRORS: [f64; 5] = [0.5, 1.0, 1.5, 2.0, 3.0];
+        let mut rng = Mt::new(1580);
+        let mut q = QdArchive::new_cvt(8, 3);
+        let mut moved = 0;
+        for i in 1..=2000usize {
+            let d = Descriptor { usage: rng.next_f64(), skew: rng.next_f64() };
+            let error = ERRORS[rng.next_u32() as usize % ERRORS.len()];
+            let cost = 1.0 + (rng.next_u32() % 6) as f64;
+            q.insert_descriptor(&constant(i as f64), error, cost, d);
+            if i % 100 == 0 {
+                moved += usize::from(q.recenter());
+                assert_eq!(dominated_pairs(&q), 0, "after call {i}");
+                assert!(q.cells.iter().all(|c| c.entries.len() <= 3), "after call {i}");
+            }
+        }
+        assert!(moved > 0);
     }
 }

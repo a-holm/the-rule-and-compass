@@ -2133,10 +2133,11 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 }
 
 /// #1641: an [`OutputRange`] with three facts. `region`: an operator of
-/// [`takes_a_value_on_a_region`] is among the operators the value is computed from. `lo_open`,
-/// `hi_open`: the end is a limit of the real function and not a value of it: an infinite end,
-/// `gauss` at 0, `logistic` at 0 and 1, and the ends that follow them through the rules of
-/// `range_arm`. `classify_range` reads `region` and `lo_open`.
+/// [`takes_a_value_on_a_region`], or an `exp` with a finite argument end above 700, is among the
+/// operators the value is computed from. `lo_open`, `hi_open`: the end is a limit of the real
+/// function and not a value of it: an infinite end, `gauss` at 0, `logistic` at 0 and 1, and the
+/// ends that follow them through the rules of `range_arm`. `classify_range` reads `region` and
+/// `lo_open`.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
     range: OutputRange,
@@ -2309,6 +2310,41 @@ pub fn output_range_free_constants(n: &Node) -> OutputRange {
     range_with(n, true).range
 }
 
+/// Whether `n` holds a `Const` or a custom call, whose block may hold constants. Under `free`
+/// two identical copies of such a subtree hold separate parameters.
+fn has_free_parameter(n: &Node) -> bool {
+    n.op == Op::Const || n.op.custom_slot().is_some() || n.kids.iter().any(has_free_parameter)
+}
+
+/// Whether the `Sub` node `n` takes the exact range [0, 0]: its two subtrees are identical, and
+/// under `free` they hold no free parameter.
+fn cancels(n: &Node, free: bool) -> bool {
+    same(&n.kids[0], &n.kids[1]) && !(free && has_free_parameter(&n.kids[0]))
+}
+
+/// The inputs `n` reads outside aggregates and meta operators, bit `i % 64` for input `i`. A `Sub`
+/// that [`cancels`] reads none. `shared` is set when an operator has two operands that read a
+/// common input.
+fn input_reads(n: &Node, free: bool, shared: &mut bool) -> u64 {
+    match n.op {
+        Op::Input => 1u64 << (n.val as u32 % 64),
+        op if op.is_agg() || op.is_meta() => 0,
+        Op::Sub if cancels(n, free) => 0,
+        _ => n.kids.iter().fold(0, |bits, k| {
+            let reads = input_reads(k, free, shared);
+            *shared |= bits & reads != 0;
+            bits | reads
+        }),
+    }
+}
+
+/// Whether an operator of `n` has two operands that read a common input.
+fn has_shared_input(n: &Node, free: bool) -> bool {
+    let mut shared = false;
+    input_reads(n, free, &mut shared);
+    shared
+}
+
 fn range_with(n: &Node, free: bool) -> Bounds {
     let mut b = range_arm(n, free);
     b.lo_open |= b.range.lo.is_infinite();
@@ -2327,9 +2363,13 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             let a = k(0);
             Bounds { range: range_of(-a.range.hi, -a.range.lo), lo_open: a.hi_open, hi_open: a.lo_open, ..a }
         }
+        // `eval` gives `+inf` above 700. A finite argument end above 700 sets `region`; an
+        // infinite end does not.
         Exp => {
             let a = k(0);
-            a.with_range(range_of(a.range.lo.exp(), a.range.hi.exp()))
+            let at = |v: f64| if v > 700.0 { f64::INFINITY } else { v.exp() };
+            let cut = a.range.hi > 700.0 && a.range.hi.is_finite();
+            Bounds { range: range_of(at(a.range.lo), at(a.range.hi)), region: a.region || cut, ..a }
         }
         Gauss => {
             let a = k(0);
@@ -2479,6 +2519,9 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             }
         }
         Sub => {
+            if cancels(n, free) {
+                return Bounds::plain(range_of(0.0, 0.0));
+            }
             let (a, b) = (k(0), k(1));
             Bounds {
                 range: range_of(a.range.lo - b.range.hi, a.range.hi - b.range.lo),
@@ -2507,28 +2550,30 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
 
 /// #848: the position `1[pred > threshold]` that the output range of a tree fixes.
 /// `Some(false)`: the range ends at or below the threshold. `Some(true)`: the range starts
-/// above the threshold, or starts on it, ends above it, and either no operator of
-/// [`takes_a_value_on_a_region`] is among the operators the value is computed from or its lower
-/// end is a limit of the real function. `None` otherwise. A range that starts on the threshold
+/// above the threshold, or starts on it, ends above it, and either its lower end is a limit of
+/// the real function, or no operator of [`takes_a_value_on_a_region`] and no `exp` with a finite
+/// argument end above 700 is among the operators the value is computed from and no operator has
+/// two operands that read a common input. `None` otherwise. A range that starts on the threshold
 /// is long only when the tree is taken to equal the threshold on a set of inputs of measure zero:
-/// a convention, not a guarantee. So `abs(x)` and `square(x)` at threshold 0 are `Some(true)`,
-/// and `abs(step(x))` and `abs(floor(x))` are `None`.
+/// a convention, not a guarantee. A `Sub` of two identical subtrees has the range [0, 0] and
+/// reads no input. So `abs(x)` and `square(x)` at threshold 0 are `Some(true)`, `abs(step(x))`,
+/// `abs(floor(x))` and `abs(abs(x) - x)` are `None`, and `abs(x - x)` is `Some(false)`.
 pub fn fixed_position(n: &Node, threshold: f64) -> Option<bool> {
-    classify_range(range_with(n, false), threshold)
+    classify_range(range_with(n, false), threshold, || has_shared_input(n, false))
 }
 
 /// [`fixed_position`] for every value of the constants: `Some` only when no constant
 /// values could make the position depend on the inputs. A constant fit moves the
 /// constants, so a test before the fit may only claim this.
 pub fn fixed_position_for_any_constants(n: &Node, threshold: f64) -> Option<bool> {
-    classify_range(range_with(n, true), threshold)
+    classify_range(range_with(n, true), threshold, || has_shared_input(n, true))
 }
 
-fn classify_range(b: Bounds, threshold: f64) -> Option<bool> {
+fn classify_range(b: Bounds, threshold: f64, shared_input: impl FnOnce() -> bool) -> Option<bool> {
     let r = b.range;
     if r.hi <= threshold {
         Some(false)
-    } else if r.lo > threshold || (r.lo == threshold && (!b.region || b.lo_open)) {
+    } else if r.lo > threshold || (r.lo == threshold && (b.lo_open || !(b.region || shared_input()))) {
         Some(true)
     } else {
         None
@@ -4006,7 +4051,7 @@ mod tests {
             (bin(Mul, un(Gauss, x()), un(Gauss, y())), 0.0, 1.0, Some(true)),
             (bin(Mul, un(Exp, x()), c(-1.0)), -inf, 0.0, Some(false)),
             (bin(Sub, un(Gauss, x()), un(Gauss, y())), -1.0, 1.0, None),
-            (bin(Sub, x(), x()), -inf, inf, None),
+            (bin(Sub, x(), x()), 0.0, 0.0, Some(false)),
             (un(Cube, c(-2.0)), -8.0, -8.0, Some(false)),
             (un(Cube, un(Exp, x())), 0.0, inf, Some(true)),
             (un(Cosh, x()), 1.0, inf, Some(true)),
@@ -4630,6 +4675,189 @@ mod tests {
         assert!(r.lo <= low && high <= r.hi, "{r:?} misses {low:e} or {high:e}");
     }
 
+    /// #1648: `eval` gives `+inf` for an `exp` argument above 700, so `1 / exp(700.5)` is 0 and
+    /// the range of `exp(700.5)` is the one point `+inf`.
+    #[test]
+    fn exp_range_follows_the_cut_at_700() {
+        use Op::*;
+        let inf = f64::INFINITY;
+        let tree = bin(Div, constant(1.0), un(Exp, constant(700.5)));
+        assert_eq!(eval(&tree, &[]), 0.0);
+        range_is(&tree, 0.0, 0.0);
+        assert_eq!(fixed_position(&tree, 0.0), Some(false));
+        let above = un(Exp, constant(700.5));
+        assert_eq!(eval(&above, &[]), inf);
+        range_is(&above, inf, inf);
+    }
+
+    /// #1648: `1 / exp(699.5 + logistic(x))` is 0 at x = 10 and positive at x = -10, so
+    /// `fixed_position` at threshold 0 gives no answer.
+    #[test]
+    fn fixed_position_of_one_over_exp_of_699_5_plus_logistic_is_none_at_0() {
+        use Op::*;
+        let argument = bin(Add, constant(699.5), un(Logistic, input(0)));
+        let tree = bin(Div, constant(1.0), un(Exp, argument));
+        assert_eq!(eval(&tree, &[10.0]), 0.0);
+        assert!(eval(&tree, &[-10.0]) > 0.0);
+        range_is(&tree, 0.0, 1.0 / 699.5f64.exp());
+        assert_eq!(fixed_position(&tree, 0.0), None);
+    }
+
+    /// #1648: the range and flags of `exp` where its argument range has an end at 700, above it
+    /// or infinite, and of a sum, a quotient and a negation over `exp(700.5)`. A finite argument
+    /// end above 700 sets `region`; an infinite end does not.
+    #[test]
+    fn exp_range_flags_at_the_edges_of_the_cut() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        let (t, f) = (true, false);
+        let inf = f64::INFINITY;
+        let e700 = 700.0f64.exp();
+        let e699 = 699.0f64.exp();
+        let shifted = |v: f64| bin(Add, c(v), un(Logistic, x()));
+        let rows: Vec<(Node, f64, f64, bool, bool, bool)> = vec![
+            (un(Exp, c(700.0)), e700, e700, f, f, f),
+            (un(Exp, c(700.0f64.next_up())), inf, inf, t, t, t),
+            (un(Exp, c(701.0)), inf, inf, t, t, t),
+            (un(Exp, shifted(699.0)), e699, e700, t, t, f),
+            (un(Exp, shifted(700.0)), e700, inf, t, t, t),
+            (un(Exp, bin(Sub, c(701.0), un(Exp, x()))), 0.0, inf, t, t, t),
+            (un(Exp, x()), 0.0, inf, t, t, f),
+            (un(Exp, bin(Add, c(700.5), x())), 0.0, inf, t, t, f),
+            (bin(Div, c(1.0), bin(Add, un(Exp, c(700.5)), c(1.0))), 0.0, 0.0, f, f, t),
+            (un(Exp, un(Neg, un(Exp, c(700.5)))), 0.0, 0.0, t, t, t),
+        ];
+        let names = ["x".to_string()];
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, lo, hi, lo_open, hi_open, region) in &rows {
+            let b = range_with(tree, false);
+            let got = (b.range.lo, b.range.hi, b.lo_open, b.hi_open, b.region);
+            if got != (*lo, *hi, *lo_open, *hi_open, *region) {
+                bad.push(format!(
+                    "{}: got {got:?}, want {:?}",
+                    to_string_exact(tree, &names),
+                    (lo, hi, lo_open, hi_open, region)
+                ));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+        assert_eq!(eval(&un(Exp, c(700.0)), &[]), e700);
+        assert_eq!(eval(&un(Exp, c(700.0f64.next_up())), &[]), inf);
+        assert_eq!(eval(&rows[8].0, &[]), 0.0);
+        assert_eq!(eval(&rows[9].0, &[]), 0.0);
+    }
+
+    /// #1648: an argument tree whose range is a point, a closed interval or a half-line. Each
+    /// finite end is 699, 700, 700.5, 709.78 or 710, one of those moved by up to 8 ulps, or a
+    /// random value between 698 and 711.
+    fn exp_cut_argument(rng: &mut Mt) -> Node {
+        use Op::*;
+        let edges = [699.0, 700.0, 700.5, 709.78, 710.0];
+        let end = |rng: &mut Mt| -> f64 {
+            match rng.usize_below(3) {
+                0 => *rng.pick(&edges),
+                1 => {
+                    let mut v = *rng.pick(&edges);
+                    for _ in 0..1 + rng.usize_below(8) {
+                        v = if rng.bool(0.5) { v.next_up() } else { v.next_down() };
+                    }
+                    v
+                }
+                _ => rng.range(698.0, 711.0),
+            }
+        };
+        let p = end(rng);
+        match rng.usize_below(5) {
+            0 => constant(p),
+            1 | 2 => {
+                let q = end(rng);
+                let (lo, hi) = if p <= q { (p, q) } else { (q, p) };
+                bin(Add, constant(lo), bin(Mul, constant(hi - lo), un(Logistic, input(0))))
+            }
+            3 => bin(Add, constant(p), un(Exp, input(0))),
+            _ => bin(Sub, constant(p), un(Exp, input(0))),
+        }
+    }
+
+    /// #1648: each finite `eval` value drawn for `exp(a)`, `1 / exp(a)` and `1 / (exp(a) + 1)`
+    /// lies inside the output range. The values of `a` lie inside its range: each finite end,
+    /// the 8 values next to it and random values. `fixed_position` at 0, `1e-304`, `1e-300` and
+    /// `1e300` claims no side that a drawn value contradicts, and where it says long at 0 over an
+    /// argument range with two finite ends, each drawn finite value is above 0.
+    #[test]
+    fn output_range_holds_the_drawn_finite_values_of_exp_and_its_reciprocals_across_the_cut_at_700() {
+        use Op::*;
+        type Shape = fn(Node) -> Node;
+        let shapes: [(&str, Shape); 3] = [
+            ("exp(a)", |a| un(Exp, a)),
+            ("1 / exp(a)", |a| bin(Div, constant(1.0), un(Exp, a))),
+            ("1 / (exp(a) + 1)", |a| bin(Div, constant(1.0), bin(Add, un(Exp, a), constant(1.0)))),
+        ];
+        let thresholds = [0.0, 1e-304, 1e-300, 1e300];
+        let names = ["x".to_string()];
+        let mut rng = Mt::new(1648);
+        let mut finite = [0usize; 3];
+        let mut zeros = [0usize; 3];
+        let mut cut = [0usize; 3];
+        let mut strict = [0usize; 3];
+        let mut bad: Vec<String> = Vec::new();
+        for _ in 0..6000usize {
+            let a = exp_cut_argument(&mut rng);
+            let ra = output_range(&a);
+            let values = distinct(values_near_ends(&mut rng, ra, 8));
+            let finite_ends = ra.lo.is_finite() && ra.hi.is_finite();
+            for (k, (name, shape)) in shapes.iter().enumerate() {
+                let tree = shape(a.clone());
+                let r = output_range(&tree);
+                let claims = thresholds.map(|t| fixed_position(&tree, t));
+                let long_at_zero = claims[0] == Some(true) && finite_ends;
+                if ra.hi > 700.0 {
+                    cut[k] += 1;
+                }
+                if long_at_zero {
+                    strict[k] += 1;
+                }
+                for &s in &values {
+                    let v = eval(&shape(constant(s)), &[]);
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    finite[k] += 1;
+                    if v == 0.0 {
+                        zeros[k] += 1;
+                    }
+                    let mut broken = Vec::new();
+                    if !(r.lo <= v && v <= r.hi) {
+                        broken.push(format!("outside [{:e}, {:e}]", r.lo, r.hi));
+                    }
+                    for (&t, &claim) in thresholds.iter().zip(&claims) {
+                        match claim {
+                            Some(true) if v < t => broken.push(format!("long at {t:e}")),
+                            Some(false) if v > t => broken.push(format!("flat at {t:e}")),
+                            _ => {}
+                        }
+                    }
+                    if long_at_zero && v <= 0.0 {
+                        broken.push("long at 0 with a value at or below 0".to_string());
+                    }
+                    if !broken.is_empty() && bad.len() < 20 {
+                        bad.push(format!(
+                            "{name} over {}: {v:e} at {s:e}: {broken:?}",
+                            to_string_exact(&a, &names)
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "values against the range or a claim: {bad:#?}");
+        for (k, (name, _)) in shapes.iter().enumerate() {
+            assert!(finite[k] >= 10_000, "{name}: only {} finite values", finite[k]);
+            assert!(cut[k] >= 1000, "{name}: only {} argument ranges above 700", cut[k]);
+            assert!(strict[k] >= 500, "{name}: only {} long claims at 0 over finite ends", strict[k]);
+        }
+        assert!(zeros[1] >= 1000 && zeros[2] >= 1000, "too few zero quotients: {zeros:?}");
+    }
+
     /// A row of a plateau table: the tree, the threshold, an input row where the tree equals the
     /// threshold and an input row where it is above it.
     type PlateauRow = (Node, f64, [f64; 2], [f64; 2]);
@@ -4822,11 +5050,28 @@ mod tests {
         }
     }
 
+    /// The inputs that `n` reads outside aggregates and meta operators, bit `i % 64` for input `i`.
+    fn input_bits(n: &Node) -> u64 {
+        match n.op {
+            Op::Input => 1u64 << (n.val as usize % 64),
+            op if op.is_agg() || op.is_meta() => 0,
+            _ => n.kids.iter().fold(0, |bits, k| bits | input_bits(k)),
+        }
+    }
+
+    fn has_add_or_sub_over_a_shared_input(n: &Node) -> bool {
+        (matches!(n.op, Op::Add | Op::Sub) && input_bits(&n.kids[0]) & input_bits(&n.kids[1]) != 0)
+            || n.kids.iter().any(has_add_or_sub_over_a_shared_input)
+    }
+
     #[test]
-    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator() {
+    fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator_or_a_shared_input_add_or_sub()
+    {
         use Op::*;
+        // `erf` is not sampled: its f64 value is exactly 1 or -1 for a large argument, so a nested tree can sit
+        // on the threshold there (float rounding, #849).
         let ops = [
-            Add, Sub, Mul, Neg, Abs, Square, Tanh, Erf, Sqrt, Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less,
+            Add, Sub, Mul, Neg, Abs, Square, Tanh, Sqrt, Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less,
         ];
         let region = [Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less];
         fn has(n: &Node, ops: &[Op]) -> bool {
@@ -4836,15 +5081,22 @@ mod tests {
         let rows: Vec<[f64; 2]> = (0..16).map(|_| [rng.range(-3.0, 3.0), rng.range(-3.0, 3.0)]).collect();
         let names = ["x".to_string(), "y".to_string()];
         let thresholds = [0.0, 0.5, 1.0];
-        let (mut seen, mut broken) = (0usize, 0usize);
+        let (mut seen_region, mut seen_shared_only, mut broken) = (0usize, 0usize, 0usize);
         let mut bad: Vec<String> = Vec::new();
-        for i in 0..100_000usize {
+        for i in 0..2_000_000usize {
             let tree = random_tree_with(&mut rng, 2, &ops, 1 + i % 5, None);
             let t = thresholds[i % thresholds.len()];
-            if fixed_position(&tree, t) != Some(true) || !has(&tree, &region) {
+            if fixed_position(&tree, t) != Some(true) {
                 continue;
             }
-            seen += 1;
+            let has_region = has(&tree, &region);
+            if has_region {
+                seen_region += 1;
+            } else if has_add_or_sub_over_a_shared_input(&tree) {
+                seen_shared_only += 1;
+            } else {
+                continue;
+            }
             let hit = rows.iter().find(|row| {
                 let v = eval(&tree, *row);
                 v.is_finite() && v == t
@@ -4856,8 +5108,171 @@ mod tests {
                 }
             }
         }
+        let seen = seen_region + seen_shared_only;
         assert!(broken == 0, "{broken} of {seen} long claims have a value on the threshold: {bad:#?}");
-        assert!(seen >= 100, "only {seen} long claims over a tree with a region operator");
+        assert!(seen_region >= 100, "only {seen_region} long claims over a tree with a region operator");
+        assert!(seen_shared_only >= 100, "only {seen_shared_only} long claims over a shared-input add or sub alone");
+    }
+
+    #[test]
+    fn fixed_position_cancellation_of_identical_subtrees_is_exact() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let names = ["x".to_string(), "y".to_string()];
+        let zero: Vec<Node> = vec![
+            bin(Sub, x(), x()),
+            bin(Sub, un(Abs, x()), un(Abs, x())),
+            bin(Sub, un(Exp, x()), un(Exp, x())),
+            bin(Sub, un(Tanh, x()), un(Tanh, x())),
+        ];
+        for tree in &zero {
+            range_is(tree, 0.0, 0.0);
+            let r = output_range_free_constants(tree);
+            assert!(r.lo == 0.0 && r.hi == 0.0, "{}: free range [{}, {}]", to_string_exact(tree, &names), r.lo, r.hi);
+        }
+        let flat: Vec<(Node, f64)> = vec![
+            (bin(Sub, x(), x()), 0.0),
+            (bin(Sub, un(Abs, x()), un(Abs, x())), 0.0),
+            (bin(Sub, un(Exp, x()), un(Exp, x())), 0.0),
+            (un(Abs, bin(Sub, x(), x())), 0.0),
+            (un(Square, bin(Sub, x(), x())), 0.0),
+            (un(Sqrt, bin(Sub, x(), x())), 0.0),
+            (un(Abs, bin(Sub, un(Abs, x()), un(Abs, x()))), 0.0),
+            (un(Abs, bin(Sub, un(Exp, x()), un(Exp, x()))), 0.0),
+            (un(Abs, bin(Sub, un(Tanh, x()), un(Tanh, x()))), 0.0),
+            (un(Sign, bin(Sub, x(), x())), 0.0),
+            (un(Cosh, bin(Sub, x(), x())), 1.0),
+            (un(Exp, bin(Sub, x(), x())), 1.0),
+            (un(Gauss, bin(Sub, x(), x())), 1.0),
+            (un(Abs, bin(Sub, un(Floor, x()), un(Floor, x()))), 0.0),
+        ];
+        for (tree, t) in &flat {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), Some(false), "{text} at {t}");
+            assert_eq!(fixed_position_for_any_constants(tree, *t), Some(false), "{text} at {t}");
+            for v in [-1.0, 0.0, 0.5, 2.0, 1e3] {
+                let value = eval(tree, &[v, 0.5]);
+                assert!(!(value > *t), "{text} is {value} at {v}, above {t}");
+            }
+        }
+        let kept = |a: Node, b: Node| bin(Sub, a, b);
+        let not_identical: Vec<Node> = vec![
+            kept(x(), y()),
+            kept(un(Exp, x()), un(Exp, y())),
+            kept(un(Abs, x()), un(Abs, un(Neg, x()))),
+            kept(bin(Mul, x(), c(0.5)), bin(Mul, x(), c(0.3))),
+        ];
+        for tree in &not_identical {
+            range_is(tree, f64::NEG_INFINITY, f64::INFINITY);
+        }
+
+        let same_constant = || bin(Sub, bin(Mul, x(), c(0.7)), bin(Mul, x(), c(0.7)));
+        for tree in [same_constant(), un(Abs, same_constant())] {
+            let text = to_string_exact(&tree, &names);
+            assert_eq!(fixed_position(&tree, 0.0), Some(false), "{text}");
+            assert_eq!(fixed_position_for_any_constants(&tree, 0.0), None, "{text}");
+        }
+        let two_constants = un(Abs, bin(Sub, bin(Mul, x(), c(0.7)), bin(Mul, x(), c(0.3))));
+        assert_eq!(fixed_position(&two_constants, 0.0), None);
+        assert_eq!(fixed_position_for_any_constants(&two_constants, 0.0), None);
+    }
+
+    #[test]
+    fn fixed_position_identical_custom_calls_cancel_with_their_current_constants_only() {
+        let names = ["x".to_string()];
+        set_blocks(crate::parse::parse_blocks(&["f0(a)=a*2".to_string()]).unwrap());
+        let call = || node(Op::Custom0, vec![input(0)]);
+        let tree = un(Op::Abs, bin(Op::Sub, call(), call()));
+        let got = (output_range(&tree), fixed_position(&tree, 0.0), fixed_position_for_any_constants(&tree, 0.0));
+        set_blocks(Vec::new());
+        let text = to_string_exact(&tree, &names);
+        assert_eq!((got.0.lo, got.0.hi), (0.0, 0.0), "{text}");
+        assert_eq!((got.1, got.2), (Some(false), None), "{text}");
+    }
+
+    #[test]
+    fn fixed_position_shared_input_touch_is_not_fixed() {
+        use Op::*;
+        let x = || input(0);
+        let c = constant;
+        let names = ["x".to_string()];
+        let selective: Vec<Node> = vec![
+            un(Abs, bin(Sub, un(Abs, x()), x())),
+            un(Abs, bin(Sub, x(), un(Abs, x()))),
+            un(Square, bin(Sub, un(Abs, x()), x())),
+            un(Square, bin(Add, un(Abs, x()), x())),
+            un(Sqrt, bin(Sub, un(Abs, x()), x())),
+            un(Abs, bin(Add, x(), un(Abs, x()))),
+            un(Abs, bin(Add, un(Neg, x()), un(Abs, x()))),
+        ];
+        let one_position: Vec<Node> = vec![
+            un(Abs, bin(Sub, bin(Mul, x(), x()), un(Square, x()))),
+            bin(Sub, bin(Add, x(), c(1.0)), x()),
+            bin(Sub, bin(Mul, x(), x()), un(Square, x())),
+            un(Abs, bin(Sub, bin(Div, x(), x()), c(1.0))),
+        ];
+        for tree in selective.iter().chain(&one_position) {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, 0.0), None, "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, 0.0), None, "{text}");
+        }
+        for tree in &selective {
+            let values: Vec<f64> = [-1.0, 1.0, 2.0].iter().map(|&v| eval(tree, &[v])).collect();
+            let text = to_string_exact(tree, &names);
+            assert!(values.contains(&0.0) && values.iter().any(|&v| v > 0.0), "{text}: {values:?}");
+        }
+    }
+
+    #[test]
+    fn fixed_position_unrelated_touch_stays_fixed() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let mean = || aggregate(AggKind::Mean, Some(0), 0.5);
+        let c = constant;
+        let names = ["x".to_string(), "y".to_string()];
+        // (tree, threshold, fixed_position, fixed_position_for_any_constants)
+        let rows: Vec<(Node, f64, Option<bool>, Option<bool>)> = vec![
+            (un(Abs, x()), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Sub, x(), y())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Sub, un(Abs, x()), y())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Add, bin(Sub, x(), x()), x())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Sub, mean(), x())), 0.0, Some(true), Some(true)),
+            (un(Abs, bin(Add, x(), c(1.0))), 0.0, Some(true), Some(true)),
+            (bin(Add, un(Square, x()), un(Square, y())), 0.0, Some(true), Some(true)),
+            (un(Exp, bin(Sub, x(), x())), 0.0, Some(true), Some(true)),
+            (bin(Add, bin(Mul, x(), c(0.0)), c(1.0)), 0.0, Some(true), None),
+            (bin(Mul, x(), c(0.0)), 0.0, Some(false), None),
+            (un(Gauss, bin(Sub, x(), x())), 1.0, Some(false), Some(false)),
+        ];
+        for (tree, t, fixed, any) in &rows {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), *fixed, "{text} at {t}");
+            assert_eq!(fixed_position_for_any_constants(tree, *t), *any, "{text} at {t}");
+        }
+    }
+
+    #[test]
+    fn fixed_position_shared_input_is_conservative() {
+        use Op::*;
+        let x = || input(0);
+        let c = constant;
+        let names = ["x".to_string()];
+        let long: Vec<Node> = vec![
+            un(Abs, bin(Add, x(), x())),
+            un(Abs, bin(Sub, bin(Mul, x(), c(2.0)), x())),
+            un(Abs, bin(Sub, bin(Add, x(), c(1.0)), x())),
+            un(Abs, bin(Mul, x(), x())),
+        ];
+        for tree in &long {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, 0.0), None, "{text}");
+            assert_eq!(fixed_position_for_any_constants(tree, 0.0), None, "{text}");
+            for v in [-1.0, 1.0, 2.0] {
+                let value = eval(tree, &[v]);
+                assert!(value > 0.0, "{text} is {value} at {v}");
+            }
+        }
     }
 
     #[test]
@@ -4962,5 +5377,111 @@ mod tests {
         let b = range_with(&call, false);
         set_blocks(Vec::new());
         assert_eq!((b.range, b.region), (OutputRange { lo: -inf, hi: inf }, true));
+    }
+
+    #[test]
+    fn input_reads_table() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let mean = || aggregate(AggKind::Mean, Some(0), 0.5);
+        let half = || bin(Mul, x(), c(0.5));
+        // (tree, free constants, reads, shared)
+        let rows: Vec<(Node, bool, u64, bool)> = vec![
+            (x(), false, 1, false),
+            (y(), false, 2, false),
+            (input(63), false, 1 << 63, false),
+            (input(64), false, 1, false),
+            (input(70), false, 1 << 6, false),
+            (c(1.0), false, 0, false),
+            (mean(), false, 0, false),
+            (meta(Complexity, x()), false, 0, false),
+            (bin(Add, x(), y()), false, 3, false),
+            (bin(Add, mean(), y()), false, 2, false),
+            (bin(Add, mean(), x()), false, 1, false),
+            (bin(Add, meta(Complexity, x()), x()), false, 1, false),
+            (un(Abs, bin(Sub, x(), y())), false, 3, false),
+            (node(If, vec![x(), y(), input(2)]), false, 7, false),
+            (node(Between, vec![x(), y(), input(2)]), false, 7, false),
+            (bin(Add, bin(Add, x(), y()), input(2)), false, 7, false),
+            (bin(Add, x(), x()), false, 1, true),
+            (bin(Sub, x(), un(Abs, x())), false, 1, true),
+            (bin(Mul, x(), x()), false, 1, true),
+            (bin(Div, x(), x()), false, 1, true),
+            (bin(Pow, x(), x()), false, 1, true),
+            (bin(Atan2, x(), x()), false, 1, true),
+            (node(Between, vec![x(), y(), x()]), false, 3, true),
+            (bin(Add, bin(Add, x(), y()), x()), false, 3, true),
+            (bin(Add, x(), input(64)), false, 1, true),
+            (bin(Add, x(), input(65)), false, 3, false),
+            (un(Exp, bin(Sub, un(Abs, x()), x())), false, 1, true),
+            (bin(Add, y(), bin(Sub, un(Abs, x()), x())), false, 3, true),
+            (bin(Sub, x(), x()), false, 0, false),
+            (bin(Sub, x(), x()), true, 0, false),
+            (bin(Sub, un(Exp, x()), un(Exp, x())), false, 0, false),
+            (bin(Add, bin(Sub, x(), x()), x()), false, 1, false),
+            (bin(Add, bin(Sub, x(), x()), y()), false, 2, false),
+            (bin(Sub, half(), half()), false, 0, false),
+            (bin(Sub, half(), half()), true, 1, true),
+            (bin(Sub, half(), bin(Mul, x(), c(0.3))), false, 1, true),
+        ];
+        let names = ["x".to_string(), "y".to_string()];
+        for (tree, free, reads, shared) in &rows {
+            let mut got_shared = false;
+            let got = input_reads(tree, *free, &mut got_shared);
+            let text = to_string_exact(tree, &names);
+            assert_eq!((got, got_shared), (*reads, *shared), "{text} with free constants {free}");
+            assert_eq!(has_shared_input(tree, *free), *shared, "{text} with free constants {free}");
+        }
+    }
+
+    #[test]
+    fn shared_input_is_found_through_every_computing_operator() {
+        use Op::*;
+        let computing = [
+            Neg, Exp, Ln, Abs, Sqrt, Sin, Cos, Tan, Sinh, Cosh, Tanh, Logistic, Step, Gauss, Square, Cube, Floor,
+            Ceil, Round, Sign, Erf, Erfc, Asinh, Acosh, Atanh, Add, Sub, Mul, Div, Pow, Mod, Min, Max, Atan2, If,
+            Equal, Less, LessOrEqual, Greater, GreaterOrEqual, And, Or, Xor, Not, Require, Between, Constrain,
+        ];
+        for op in computing {
+            let arity = op.arity();
+            let distinct: Vec<Node> = (0..arity).map(|j| input(5 + j)).collect();
+            let bits = (0..arity).fold(0u64, |bits, j| bits | 1u64 << (5 + j));
+            let mut shared = false;
+            assert_eq!(input_reads(&node(op, distinct), false, &mut shared), bits, "{op:?}");
+            assert!(!shared, "{op:?} over distinct inputs");
+            if arity >= 2 {
+                let alike: Vec<Node> = (0..arity).map(|j| if j == 1 { un(Abs, input(5)) } else { input(5) }).collect();
+                assert!(has_shared_input(&node(op, alike), false), "{op:?} over one input and a function of it");
+            } else {
+                let beside = |other: usize| has_shared_input(&bin(Sub, node(op, vec![input(5)]), input(other)), false);
+                assert!(!beside(6), "{op:?} beside another input");
+                assert!(beside(5), "{op:?} beside its own input");
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_position_shared_input_keeps_long_where_the_lower_end_is_open_or_above_the_threshold() {
+        use Op::*;
+        let x = || input(0);
+        let c = constant;
+        let names = ["x".to_string()];
+        let twice_abs = || bin(Add, un(Abs, x()), un(Abs, x()));
+        // (tree, threshold, fixed_position)
+        let rows: Vec<(Node, f64, Option<bool>)> = vec![
+            (bin(Add, un(Gauss, x()), un(Gauss, x())), 0.0, Some(true)),
+            (bin(Add, un(Abs, x()), un(Gauss, x())), 0.0, Some(true)),
+            (bin(Add, un(Exp, x()), un(Exp, x())), 0.0, Some(true)),
+            (bin(Add, twice_abs(), c(1.5)), 0.0, Some(true)),
+            (bin(Add, twice_abs(), c(1.5)), 1.0, Some(true)),
+            (twice_abs(), 0.0, None),
+            (bin(Add, un(Square, x()), un(Square, x())), 0.0, None),
+            (bin(Add, twice_abs(), c(1.5)), 1.5, None),
+        ];
+        for (tree, t, want) in &rows {
+            let text = to_string_exact(tree, &names);
+            assert_eq!(fixed_position(tree, *t), *want, "{text} at {t}");
+        }
     }
 }
