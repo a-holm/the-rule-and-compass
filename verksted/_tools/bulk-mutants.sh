@@ -28,7 +28,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LIST=${RCSR_MUTANT_LIST:-$HERE/bulk-mutants.list}
-CPUS=${RCSR_CPUS:-2,3,6,7}
+CPUS=${RCSR_CPUS:-}
 LEAN_IMPORTS='import RcsrCore.Prim
 import RcsrCore.F64
 import RcsrCore.ErrorOrder
@@ -43,6 +43,7 @@ import RcsrCore.Lockbox
 import RcsrCore.Cpcv'
 
 source "$HERE/lib.sh"
+[ -n "$CPUS" ] || CPUS=$(machine_key PIN_CORES_BUILD) || exit 2
 crate_name() { basename "$(crate_dir "$1")"; }
 
 die() { echo "bulk-mutants: $1" >&2; exit "${2:-1}"; }
