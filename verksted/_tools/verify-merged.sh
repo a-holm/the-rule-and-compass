@@ -5,6 +5,7 @@
 # Merged-tree checks of the verifier (rules 56 and 68, routine 08_close/stages/01_verifier). The worktree $WT/verifier-<PR> is created, or
 # reused, detached at origin/$BASE. Without --tip the PR head is merged into it with `git merge --no-ff --no-commit` (a conflict prints
 # `conflict: <file>` per file, aborts the merge and exits 1 before any build). With --tip the worktree stays at the base tip, for the check after the merge.
+# A reused worktree must be clean, except for untracked files under a formal/.../.lake/ directory (the Lean build cache), which the check ignores.
 # One `rc-run.sh build` job (CPU, log $G/verifier<PR>-merged.log or -tip.log) runs every selected check and keeps going after a red one:
 #   --lints     cargo test of the lint set (lints.sh --tree) and of the verksted-check crate
 #   --build     cargo test --release --no-run
@@ -82,7 +83,8 @@ fi
 git -C "$RCSR_ROOT" fetch -q origin || fail "git fetch origin failed"
 if [ -e "$w" ]; then
   ! in_merge || git -C "$w" merge --abort || fail "cannot abort the merge in $w"
-  [ -z "$(git -C "$w" status --porcelain)" ] || fail "$w is not clean"
+  dirty=$(git -C "$w" status --porcelain --untracked-files=all | grep -vE '^\?\? formal/(.*/)?\.lake/')
+  [ -z "$dirty" ] || fail "$w is not clean"
   git -C "$w" checkout -q --detach "origin/$BASE" || fail "cannot check out origin/$BASE in $w"
 else
   git -C "$RCSR_ROOT" worktree add -q --detach "$WT/${w#"$wt_real"/}" "origin/$BASE" || fail "cannot create $w"

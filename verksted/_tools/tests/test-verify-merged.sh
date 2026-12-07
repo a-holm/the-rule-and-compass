@@ -64,6 +64,15 @@ printf 'main change\n' > "$T/clone/shared.txt"
 git_q -C "$T/clone" commit -q -am "diverge"
 git_q -C "$T/clone" push -q origin main
 tipsha=$(git -C "$T/clone" rev-parse HEAD)
+git_q -C "$T/clone" checkout -q -b lake main
+mkdir -p "$T/clone/formal/core"
+printf '.lake/\n' > "$T/clone/formal/.gitignore"
+printf 'lake\n' > "$T/clone/formal/core/lakefile.toml"
+git_q -C "$T/clone" add -A
+git_q -C "$T/clone" commit -q -m lake
+git_q -C "$T/clone" push -q origin lake
+head_lake=$(git -C "$T/clone" rev-parse HEAD)
+git_q -C "$T/clone" checkout -q main
 
 mkdir -p "$T/bin" "$T/gates"
 cat > "$T/bin/gh" <<'GH'
@@ -184,6 +193,46 @@ run 7 --lints > /dev/null
 run 7 --tip --build > /dev/null
 check tip-after-merge "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null && echo yes || echo no)" "no"
 run 7 --done > /dev/null
+
+# --tip after a merge run that left an untracked formal/**/.lake/ (the merge abort drops the tracked formal/.gitignore)
+WTP8=$T/clone/worktrees/verifier-8
+lake_untracked() { git -C "$WTP8" status --porcelain --untracked-files=all; }
+FAKE_PR_HEAD=$head_lake run 8 --lints > /dev/null
+mkdir -p "$WTP8/formal/core/.lake/build"
+: > "$WTP8/formal/core/.lake/build/x"
+: > "$T/rc-calls"
+out=$(run 8 --tip --lints); rc=$?
+check lake-tip-rc "$rc" 0
+check lake-tip-one-job "$(calls)" 1
+check lake-tip-tag "$(sed -n '5p' "$T/rc-calls")" "tip"
+check lake-tip-clean "$(lake_untracked)" "?? formal/core/.lake/build/x"
+# other dirt next to the cache still refuses
+: > "$WTP8/stray.txt"
+out=$(run 8 --tip --lints); rc=$?
+check lake-stray-rc "$rc" 1
+check lake-stray-msg "$(grep -c 'is not clean' <<<"$out")" 1
+rm "$WTP8/stray.txt"
+# a nested cache directory
+FAKE_PR_HEAD=$head_lake run 8 --lints > /dev/null
+rm -rf "$WTP8/formal"
+mkdir -p "$WTP8/formal/a/b/.lake"
+: > "$WTP8/formal/a/b/.lake/x"
+run 8 --tip --lints > /dev/null; check lake-nested-rc "$?" 0
+# a plain file named .lake is not a cache directory
+FAKE_PR_HEAD=$head_lake run 8 --lints > /dev/null
+rm -rf "$WTP8/formal"
+mkdir -p "$WTP8/formal/core"
+: > "$WTP8/formal/core/.lake"
+out=$(run 8 --tip --lints); rc=$?
+check lake-file-rc "$rc" 1
+check lake-file-msg "$(grep -c 'is not clean' <<<"$out")" 1
+rm -rf "$WTP8/formal"
+# a tracked change refuses
+printf 'edit\n' >> "$WTP8/shared.txt"
+run 8 --tip --lints > /dev/null; check lake-tracked-rc "$?" 1
+git -C "$WTP8" checkout -q -- shared.txt
+run 8 --done > /dev/null
+check lake-done-count "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$n0"
 
 # conflict: exit 1 naming the file before any job; the merge is aborted
 : > "$T/rc-calls"
