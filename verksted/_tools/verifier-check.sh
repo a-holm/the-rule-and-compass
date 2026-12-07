@@ -130,5 +130,5 @@ if [ -n "$claims" ]; then
   done < "$claims"
 fi
 echo "guard: verksted/_tools/merge-guard.sh $pr --pre   (then, after the merge: merge-guard.sh $pr --post <merge sha>)"
-echo "merge: gh pr merge $pr --squash --delete-branch --subject '<subject>' --body-file '<file>'"
+echo "merge: gh pr merge $pr --squash --delete-branch --match-head-commit $head --subject '<subject>' --body-file '<file>'"
 exit "$bad"
