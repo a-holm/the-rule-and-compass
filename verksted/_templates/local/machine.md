@@ -19,6 +19,7 @@ One line per key, `- KEY: value`. A script that reads a key exits 2 and names it
 - MEM_MIN_FREE: <set me>
 - BUILD_JOBS: <set me>
 - BUILD_SLOT_WAIT_MAX: <set me>
+- VERIFY_MERGED_TIMEOUT: <set me>
 - SANITIZER: <set me>
 - CUDA_ARCH: <set me>
 - ELAN_BIN: <set me>

@@ -44,6 +44,7 @@ Tracked text names these keys and never their values. `machine.md` holds one lin
 | `MEM_MIN_FREE` | MemAvailable below which no build starts |
 | `BUILD_JOBS` | `CARGO_BUILD_JOBS` per build |
 | `BUILD_SLOT_WAIT_MAX` | seconds the slot waits before exit 75 |
+| `VERIFY_MERGED_TIMEOUT` | seconds the verify-merged job may run before rc-run.sh kills it |
 | `SANITIZER` | the compute-sanitizer that attaches on this driver |
 | `CUDA_ARCH` | the device architecture of builds |
 | `ELAN_BIN` | directory that holds `lake` and `elan` of the Lean toolchain (`formal.sh`) |

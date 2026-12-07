@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: test-verify-merged.sh
 # Hermetic test of verify-merged.sh: a fixture origin with a base and a PR branch, a fake gh, a stub rc-run.sh in a copy of the tools.
-# Cases: clean merge and the lint arguments of one rc-run job, the merged.stamp (written without --tip, untouched by --tip, removed by a conflict), a conflict before any job, --tip without a merge, --build, --goldens, --walk,
+# Cases: the VERIFY_MERGED_TIMEOUT key (passed to rc-run.sh, refused when missing or not whole seconds above 0, not needed by --done), clean merge and the lint arguments of one rc-run job, the merged.stamp (written without --tip, untouched by --tip, removed by a conflict), a conflict before any job, --tip without a merge, --build, --goldens, --walk,
 # reuse, --done and the worktree count, a path outside the worktrees folder, red and empty runs, exit codes passed through, usage.
 # Writes: a temp dir that it removes.
 set -uo pipefail
@@ -74,13 +74,40 @@ chmod +x "$T/bin/gh"
 export FAKE_DIR=$T PATH="$T/bin:$PATH" RCSR_ROOT="$T/clone" RCSR_GATES="$T/gates" RCSR_BASE=main RCSR_CRATE=crate-x FAKE_PR_HEAD=$head
 export RCSR_LOCAL="$T/local"
 mkdir -p "$T/local"
-printf -- "%s" "$FAKE_LIB_KEYS" > "$T/local/machine.md"
+set_timeout() { printf -- "%s" "$FAKE_LIB_KEYS" > "$T/local/machine.md"; [ $# -eq 0 ] || printf -- "- VERIFY_MERGED_TIMEOUT: %s\n" "$1" >> "$T/local/machine.md"; }
+set_timeout 4321
 V=$T/tools/verify-merged.sh
 WTP=$T/clone/worktrees/verifier-7
 run() { bash "$V" "$@" 2>&1; }
 calls() { grep -c '^CALL$' "$T/rc-calls" 2> /dev/null || true; }
 : > "$T/rc-calls"
 n0=$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')
+
+# VERIFY_MERGED_TIMEOUT: a missing, empty, set-me or invalid key exits before the worktree and the job exist; --done needs no key
+for v in missing empty set-me; do
+  case "$v" in
+    missing) set_timeout ;;
+    empty) set_timeout "" ;;
+    set-me) set_timeout "<set me>" ;;
+  esac
+  out=$(run 7 --lints); rc=$?
+  check "timeout-$v-rc" "$rc" 2
+  check "timeout-$v-msg" "$(grep -c 'VERIFY_MERGED_TIMEOUT' <<<"$out")" 1
+  check "timeout-$v-no-job" "$(calls)" 0
+  check "timeout-$v-no-worktree" "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$n0"
+done
+for nv in nonnumeric:10m zero:0 zeros:00 negative:-5 fraction:1.5; do
+  v=${nv#*:}; nv=${nv%%:*}
+  set_timeout "$v"
+  out=$(run 7 --lints); rc=$?
+  check "timeout-$nv-rc" "$rc" 1
+  check "timeout-$nv-msg" "$(grep -c 'VERIFY_MERGED_TIMEOUT must be whole seconds' <<<"$out")" 1
+  check "timeout-$nv-no-job" "$(calls)" 0
+  check "timeout-$nv-no-worktree" "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$n0"
+done
+set_timeout
+run 7 --done > /dev/null; check timeout-done-rc "$?" 0
+set_timeout 4321
 
 # clean merge: one rc-run job with every lint argument, the worktree holds the merge without a commit
 out=$(run 7 --lints); rc=$?
@@ -92,6 +119,7 @@ check merge-every-lint-arg "$(grep -cF -- "cargo test --release --no-fail-fast $
 check merge-verksted-check "$(grep -c 'verksted/_tools/verksted-check && cargo test --release --no-fail-fast' "$T/rc-calls")" 1
 check merge-build-mode "$(sed -n '2p' "$T/rc-calls")" "build"
 check merge-id-tag "$(sed -n '4,5p' "$T/rc-calls" | tr '\n' ' ')" "verifier7 merged "
+check timeout-value "$(sed -n "6,7p" "$T/rc-calls" | tr "\n" " ")" "--timeout 4321 "
 check merge-worktree "$(sed -n '3p' "$T/rc-calls")" "$WTP"
 check merge-file-present "$(cat "$WTP/feat.txt" 2> /dev/null)" "feature"
 check merge-in-progress "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null && echo yes || echo no)" "yes"
