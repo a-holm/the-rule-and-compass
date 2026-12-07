@@ -509,3 +509,12 @@ fn bootstrap_p_is_undefined_for_a_non_finite_mean() {
         assert!(b.p_mean_positive.is_nan(), "{bad}: {}", b.p_mean_positive);
     }
 }
+
+#[test]
+fn bootstrap_p_is_undefined_for_a_non_finite_mean_with_finite_draws() {
+    let d = Draws { means: vec![0.1, -0.2, 0.3], sharpes: Vec::new() };
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(bootstrap_p_mean_positive(&[0.5, bad, 0.25], &d).is_nan(), "{bad}");
+    }
+    assert!(bootstrap_p_mean_positive(&[0.5, 0.25], &d).is_finite());
+}
