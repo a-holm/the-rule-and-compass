@@ -3,12 +3,14 @@
 # Hermetic test of machine/build-slot.sh: a call inside a slot job runs in the held slot (one slot, two jobs, PAUSE),
 # an fd 8 on a foreign file takes the normal path, a plain call, and the 7200 s deadline of a call that is not nested.
 # Writes: a temp dir that it removes. Never touches the real slots: RCSR_BUILD_SLOT_DIR and RCSR_TEST_PAUSE point into it.
+# Hooks for test-build-slot-interrupt.sh: RCSR_TEST_PARENT_HOLD=1 keeps the parent job of nested-keeps-lock open until it is killed; RCSR_TEST_READY_FILE names a file that gets a line when the nested command is up.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib/machine.sh"
 . "$HERE/lib/fakes.sh"
 T=$(mktemp -d)
-trap '[ -z "${HOLD_PID:-}" ] || kill "$HOLD_PID" 2> /dev/null; rm -rf "$T"' EXIT
+BG_PIDS=()
+trap '[ -z "${HOLD_PID:-}" ] || kill "$HOLD_PID" 2> /dev/null; for p in "${BG_PIDS[@]}"; do kill -KILL -- "-$p" 2> /dev/null; done; rm -rf "$T"' EXIT
 export VCLOCK=$T/clock
 unset RCSR_BUILD_SLOTS RCSR_BUILD_SLOTS_DISCORD RCSR_CPUS RCSR_CPUS_DISCORD
 fails=0
@@ -100,9 +102,15 @@ check fd8-held-elsewhere-nested "$(grep -c 'nested in' "$T/err")" 0
 # nested-keeps-lock: the nested command keeps the slot after its parent job ended, until it ends itself
 vclock_reset
 mkfifo "$T/up" "$T/go"
-( RCSR_BUILD_SLOTS=1 slot bash -c "bash '$S' bash -c 'echo up > \"$T/up\"; read -r _ < \"$T/go\"' & exit 0" > /dev/null 2> "$T/err" ) &
+parent_hold=
+[ -z "${RCSR_TEST_PARENT_HOLD:-}" ] || { mkfifo "$T/hold"; parent_hold="read -r _ < \"$T/hold\"; "; }
+set -m
+( RCSR_BUILD_SLOTS=1 slot bash -c "bash '$S' bash -c 'echo up > \"$T/up\"; read -r _ < \"$T/go\"' & ${parent_hold}exit 0" > /dev/null 2> "$T/err" ) &
 parent=$!
+set +m
+BG_PIDS+=("$parent")
 read -r _ < "$T/up"
+[ -z "${RCSR_TEST_READY_FILE:-}" ] || echo up > "$RCSR_TEST_READY_FILE"
 wait "$parent"
 flock -n "$T/slots/slot1.lock" true; check nested-keeps-lock-held $? 1
 echo go > "$T/go"
