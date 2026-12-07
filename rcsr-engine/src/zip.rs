@@ -7,6 +7,7 @@
 //!
 //! * the central directory (method 0 *stored* and 8 *deflate*);
 //! * a DEFLATE decoder (stored/fixed/dynamic Huffman blocks);
+//! * `read` refuses an entry whose length or CRC-32 differs from the central directory;
 //! * ZIP64 and encrypted entries are refused with a clear message.
 //!
 //! Entries are decompressed whole. A monthly 1m kline CSV is a few MB; the
@@ -21,6 +22,7 @@ pub struct ZipEntry {
     pub method: u16,
     pub compressed_size: usize,
     pub uncompressed_size: usize,
+    pub crc32: u32,
     pub data_offset: usize,
 }
 
@@ -72,6 +74,7 @@ impl ZipArchive {
                 return Err("encrypted ZIP entries are not supported".to_string());
             }
             let method = u16_at(&bytes, p + 10);
+            let crc32 = u32_at(&bytes, p + 16);
             let compressed_size = u32_at(&bytes, p + 20) as usize;
             let uncompressed_size = u32_at(&bytes, p + 24) as usize;
             let name_len = u16_at(&bytes, p + 28) as usize;
@@ -97,6 +100,7 @@ impl ZipArchive {
                 method,
                 compressed_size,
                 uncompressed_size,
+                crc32,
                 data_offset,
             });
             p += 46 + name_len + extra_len + comment_len;
@@ -117,12 +121,19 @@ impl ZipArchive {
                 ))
             }
         };
-        if entry.uncompressed_size != 0 && out.len() != entry.uncompressed_size {
+        if out.len() != entry.uncompressed_size {
             return Err(format!(
                 "'{}': inflated {} bytes, header says {}",
                 entry.name,
                 out.len(),
                 entry.uncompressed_size
+            ));
+        }
+        let got = crc32(&out);
+        if got != entry.crc32 {
+            return Err(format!(
+                "'{}': CRC-32 mismatch (archive says {:08x}, data gives {:08x})",
+                entry.name, entry.crc32, got
             ));
         }
         Ok(out)
@@ -146,6 +157,33 @@ fn u16_at(b: &[u8], p: usize) -> u16 {
 
 fn u32_at(b: &[u8], p: usize) -> u32 {
     u32::from_le_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]])
+}
+
+const CRC_TABLE: [u32; 256] = crc_table();
+
+const fn crc_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+
+/// CRC-32 (IEEE, reflected) of `data`, the checksum a ZIP entry stores.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc = CRC_TABLE[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    !crc
 }
 
 fn find_eocd(b: &[u8]) -> Option<usize> {
@@ -440,66 +478,198 @@ mod tests {
             .collect()
     }
 
-    /// Build a one-entry ZIP using the stored method (local + central + EOCD).
-    fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
+    /// One entry of a test archive: the stored fields are given as they appear in the headers.
+    struct Part<'a> {
+        name: &'a str,
+        method: u16,
+        payload: Vec<u8>,
+        crc: u32,
+        size: u32,
+    }
+
+    fn stored_part<'a>(name: &'a str, data: &[u8]) -> Part<'a> {
+        Part { name, method: 0, payload: data.to_vec(), crc: crc32(data), size: data.len() as u32 }
+    }
+
+    /// A deflate entry made of one stored block (BTYPE = 00) around `data`.
+    fn deflate_part<'a>(name: &'a str, data: &[u8]) -> Part<'a> {
+        let len = data.len() as u16;
+        let mut payload = vec![0x01];
+        payload.extend_from_slice(&len.to_le_bytes());
+        payload.extend_from_slice(&(!len).to_le_bytes());
+        payload.extend_from_slice(data);
+        Part { name, method: 8, payload, crc: crc32(data), size: data.len() as u32 }
+    }
+
+    /// Build a ZIP (local headers, central directory, EOCD) from the given parts.
+    fn build_zip(parts: &[Part]) -> Vec<u8> {
         let mut out = Vec::new();
-        let crc = crc32(data);
-        // local
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(data);
+        let mut offsets = Vec::new();
+        for p in parts {
+            offsets.push(out.len() as u32);
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&p.method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&p.crc.to_le_bytes());
+            out.extend_from_slice(&(p.payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&p.size.to_le_bytes());
+            out.extend_from_slice(&(p.name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(p.name.as_bytes());
+            out.extend_from_slice(&p.payload);
+        }
         let cd = out.len();
-        // central
-        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
+        for (p, offset) in parts.iter().zip(&offsets) {
+            out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&p.method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&p.crc.to_le_bytes());
+            out.extend_from_slice(&(p.payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&p.size.to_le_bytes());
+            out.extend_from_slice(&(p.name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(p.name.as_bytes());
+        }
         let cd_size = out.len() - cd;
-        // EOCD
         out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&(parts.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(parts.len() as u16).to_le_bytes());
         out.extend_from_slice(&(cd_size as u32).to_le_bytes());
         out.extend_from_slice(&(cd as u32).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out
     }
 
-    fn crc32(data: &[u8]) -> u32 {
-        let mut crc = 0xffff_ffffu32;
-        for &b in data {
-            crc ^= b as u32;
-            for _ in 0..8 {
-                let m = (crc & 1).wrapping_neg();
-                crc = (crc >> 1) ^ (0xedb8_8320 & m);
+    /// Build a one-entry ZIP using the stored method (local + central + EOCD).
+    fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
+        build_zip(&[stored_part(name, data)])
+    }
+
+    const ROW: &[u8] = b"1609459200000,29000.0,29100.0,28900.0,29050.0,12.5\n";
+
+    fn read_only_entry(zip: Vec<u8>) -> Result<Vec<u8>, String> {
+        let a = ZipArchive::from_bytes(zip)?;
+        a.read(&a.entries[0].clone())
+    }
+
+    #[test]
+    fn crc32_known_answers() {
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(crc32(b"a"), 0xe8b7_be43);
+    }
+
+    #[test]
+    fn an_intact_stored_entry_reads_back_its_bytes() {
+        assert_eq!(read_only_entry(stored_zip("a.csv", ROW)).unwrap(), ROW);
+    }
+
+    #[test]
+    fn stored_entry_with_a_changed_byte_is_refused() {
+        let mut zip = stored_zip("a.csv", ROW);
+        let at = zip.windows(7).position(|w| w == b"29000.0").unwrap();
+        zip[at + 2] = b'9';
+        let err = read_only_entry(zip).unwrap_err();
+        assert!(err.contains("CRC-32 mismatch"), "{err}");
+        assert!(err.contains("a.csv"), "{err}");
+    }
+
+    #[test]
+    fn deflate_entry_with_a_changed_literal_is_refused() {
+        let intact = build_zip(&[deflate_part("a.csv", ROW)]);
+        assert_eq!(read_only_entry(intact.clone()).unwrap(), ROW);
+        let mut zip = intact;
+        let at = zip.windows(7).position(|w| w == b"29000.0").unwrap();
+        zip[at + 2] = b'9';
+        let err = read_only_entry(zip).unwrap_err();
+        assert!(err.contains("CRC-32 mismatch"), "{err}");
+    }
+
+    #[test]
+    fn wrong_central_crc_is_refused() {
+        let mut zip = stored_zip("a.csv", ROW);
+        let cd = zip.windows(4).position(|w| w == 0x0201_4b50u32.to_le_bytes()).unwrap();
+        zip[cd + 16] ^= 1;
+        let err = read_only_entry(zip).unwrap_err();
+        assert!(err.contains("CRC-32 mismatch"), "{err}");
+    }
+
+    #[test]
+    fn zero_length_claim_is_refused() {
+        let mut part = stored_part("a.csv", b"0123456789");
+        part.size = 0;
+        let err = read_only_entry(build_zip(&[part])).unwrap_err();
+        assert!(err.contains("header says 0"), "{err}");
+    }
+
+    #[test]
+    fn an_empty_entry_with_crc_zero_is_accepted() {
+        assert_eq!(read_only_entry(stored_zip("empty.csv", b"")).unwrap(), b"");
+    }
+
+    #[test]
+    fn mutated_archives_never_panic() {
+        let a = b"time,open\n1,2\n3,4\n5,6\n".to_vec();
+        let b = ROW.to_vec();
+        let original = build_zip(&[stored_part("a.csv", &a), deflate_part("b.csv", &b)]);
+        let expected = [a, b];
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let (mut panics, mut silent, mut refused, mut accepted) = (0, 0, 0, 0);
+        for _ in 0..20_000 {
+            let mut zip = original.clone();
+            if next() % 5 == 0 {
+                let keep = (next() % zip.len() as u64) as usize;
+                zip.truncate(keep);
+            } else {
+                for _ in 0..1 + next() % 3 {
+                    let at = (next() % zip.len() as u64) as usize;
+                    zip[at] ^= 1 + (next() % 255) as u8;
+                }
+            }
+            let outcome = std::panic::catch_unwind(|| {
+                let archive = ZipArchive::from_bytes(zip)?;
+                let mut reads = Vec::new();
+                for (i, e) in archive.entries.iter().enumerate() {
+                    reads.push((i, archive.read(e)));
+                }
+                Ok::<_, String>(reads)
+            });
+            match outcome {
+                Err(_) => panics += 1,
+                Ok(Err(_)) => refused += 1,
+                Ok(Ok(reads)) => {
+                    for (i, r) in reads {
+                        match r {
+                            Ok(bytes) if expected.get(i) != Some(&bytes) => silent += 1,
+                            Ok(_) => accepted += 1,
+                            Err(_) => refused += 1,
+                        }
+                    }
+                }
             }
         }
-        !crc
+        assert_eq!(panics, 0, "panics");
+        assert_eq!(silent, 0, "reads accepted with changed bytes");
+        assert!(refused > 0 && accepted > 0, "refused {refused}, accepted {accepted}");
     }
 }

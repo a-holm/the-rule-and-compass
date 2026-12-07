@@ -70,7 +70,7 @@ panel                  *  no-cuda  CPU-only tests; no CUDA call
 panel_pit              *  no-cuda  CPU-only tests; no CUDA call
 parse                  *  no-cuda  CPU-only tests; no CUDA call
 pinned_cell            *  no-cuda-app-only  its tests are ignored (measurement or external data): 0 tests run; the rcsr child runs with RCSR_GPU=0; memcheck runs with --target-processes application-only because the binary spawns processes and the default all crashes the sanitizer on a process tree (#910)
-prep_pipeline          *  no-cuda  CPU-only tests; no CUDA call
+prep_pipeline          *  no-cuda-app-only  the one rcsr child runs with RCSR_GPU=0 (tests/common/rcsr.rs), so no CUDA call in the test process or its children; memcheck with --target-processes application-only does not trace the child
 projection             *  no-cuda  CPU-only tests; no CUDA call; ok-token: gpu: true (a Config field in a CPU unit test; the fit stays on the host)
 projection_alloc       *  no-cuda  CPU-only tests; no CUDA call
 reject_constant        *  no-cuda  CPU-only tests; no CUDA call

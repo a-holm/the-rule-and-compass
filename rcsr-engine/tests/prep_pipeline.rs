@@ -19,6 +19,8 @@ fn fixture(name: &str) -> String {
         .to_string()
 }
 
+#[path = "common/rcsr.rs"]
+mod rcsr_cmd;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -245,6 +247,27 @@ fn a_zip_archive_is_read_without_an_intermediate_csv() {
     assert_eq!(b.audit.rows_in, 60);
     assert_eq!(b.audit.rows_out, 60);
     assert_eq!(b.table.len(), 60);
+}
+
+#[test]
+fn prep_refuses_a_damaged_archive() {
+    let (_scratch, dir) = tmp_dir("damaged-zip");
+    let csv = std::fs::read(fixture("binance_1m.csv")).unwrap();
+    let mut zip = stored_zip("BTCUSDT-1m-2024-01.csv", &csv);
+    let at = zip.windows(csv.len()).position(|w| w == csv.as_slice()).unwrap();
+    zip[at + csv.len() / 2] ^= 1;
+    let zip_path = dir.join("damaged.zip");
+    std::fs::write(&zip_path, &zip).unwrap();
+    let store = dir.join("out.rcsb");
+    let out = rcsr_cmd::rcsr()
+        .args(["prep", "--input", zip_path.to_str().unwrap(), "--out", store.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("damaged.zip"), "{stderr}");
+    assert!(stderr.contains("CRC-32 mismatch"), "{stderr}");
+    assert!(!store.exists(), "a refused archive left a store");
 }
 
 #[test]
