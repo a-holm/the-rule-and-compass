@@ -220,6 +220,8 @@ chmod +x "$T/bin/leave-children"
 lockreal=$(readlink -f "$T/oc/full-suite.lock")
 lock_holders() { find /proc/[0-9]*/fd -lname "$lockreal" 2> /dev/null | cut -d/ -f3 | grep -vx "$bystander"; }
 alive() { [ -r "/proc/$1/stat" ] && [ "$(cut -d' ' -f3 "/proc/$1/stat")" != Z ]; }
+# gone <pid>...: block until each pid has ended (a zombie counts)
+gone() { local p; for p in "$@"; do RCSR_POLL=0.1 RCSR_WAIT_LOCKS="$T/waits" bash "$HERE/../wait-for.sh" --pid "$p" --timeout 60 > /dev/null 2>&1 || return 1; done; }
 tail -f /dev/null 8> "$T/oc/full-suite.lock" &
 bystander=$!
 trap 'kill -KILL "$bystander" $(cat "$T"/pid-* 2> /dev/null) 2> /dev/null; rm -rf "$T"' EXIT
@@ -258,13 +260,14 @@ check guard-no-flock-child-kept "$(alive "$(cat "$T/pid-same-session")" && echo 
 has guard-no-flock-logged "$log" '^lock-run: no flock held by this process; nothing will be signalled$'
 hasnt guard-no-flock-no-signal "$log" 'ended pids'
 kill -KILL "$other" $(cat "$T/pid-same-session" "$T/pid-other-session") 2> /dev/null
+gone "$other" $(cat "$T/pid-same-session" "$T/pid-other-session")
 
 # nested: the caller already shares the flock on the lock file with a sibling (a test that runs under the lock and calls
 # rc-run.sh with a stub lock script). lock-run is not the sole holder at start: nothing is signalled, the caller and its sibling live
 cat > "$T/nested.sh" <<'STUB'
 #!/usr/bin/env bash
 exec 9> "$T/oc/full-suite.lock"
-flock -n 9 || exit 1
+flock -n 9 || { echo flock-busy > "$T/nested-rc"; exit 1; }
 tail -f /dev/null > /dev/null 2>&1 &
 echo $! > "$T/pid-sibling"
 rc=0
@@ -273,12 +276,14 @@ echo "$rc" > "$T/nested-rc"
 STUB
 export T
 printf '#!/usr/bin/env bash\nexec "$@"\n' > "$T/lock.sh"
+check nested-no-prior-holder "$(lock_holders | tr '\n' ' ')" ""
 rc bash "$T/nested.sh" bash "$RC" run "$T/wt" 9 t --cuda -- leave-children
 check nested-rc "$(cat "$T/nested-rc" 2> /dev/null)" "3"
 check nested-sibling-kept "$(alive "$(cat "$T/pid-sibling")" && echo alive || echo gone)" "alive"
 check nested-child-kept "$(alive "$(cat "$T/pid-same-session")" && echo alive || echo gone)" "alive"
 has nested-logged "$log" '^lock-run: this process is not the sole holder of the flock '
 kill -KILL "$(cat "$T/pid-sibling")" $(cat "$T/pid-same-session" "$T/pid-other-session") 2> /dev/null
+gone "$(cat "$T/pid-sibling")" $(cat "$T/pid-same-session" "$T/pid-other-session")
 
 # --- review findings: ownership, group signals, TERM to lock-run, timeout -k. Every path is in the temp dir.
 flock_stub() { # a lock script that takes the flock on $T/oc/full-suite.lock, as one-full-suite.sh does
@@ -300,7 +305,7 @@ if flock -n 7; then echo ready > "$1"; exec tail -f /dev/null > /dev/null 2>&1; 
 echo fail > "$1"
 STUB
 chmod +x "$T/bin/b-holds"
-cleanup_pids() { kill -KILL $(cat "$T"/pid-* 2> /dev/null) 2> /dev/null; rm -f "$T"/pid-*; }
+cleanup_pids() { local p; p=$(cat "$T"/pid-* 2> /dev/null); kill -KILL $p 2> /dev/null; gone $p; rm -f "$T"/pid-*; }
 
 # finding 1a: the lock file is replaced (rm, then a new hold B creates a new inode): B is never signalled
 cat > "$T/bin/replace-lock" <<'STUB'
