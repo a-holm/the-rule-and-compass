@@ -407,20 +407,16 @@ fn dense(book: &NullBook) -> Dense {
 }
 
 fn permuted_sources(periods: usize, block: usize, rng: &mut Mt) -> Vec<u32> {
+    debug_assert!(periods <= u32::MAX as usize);
     let nb = periods.div_ceil(block);
     let mut perm: Vec<usize> = (0..nb).collect();
     for i in (1..nb).rev() {
         perm.swap(i, rng.usize_below(i + 1));
     }
-    let mut src = vec![0u32; periods];
-    for b in 0..nb {
+    let mut src = Vec::with_capacity(periods);
+    for &b in &perm {
         let start = b * block;
-        let len = block.min(periods - start);
-        let s_start = perm[b] * block;
-        let s_len = block.min(periods - s_start);
-        for off in 0..len {
-            src[start + off] = (s_start + off % s_len) as u32;
-        }
+        src.extend((start..(start + block).min(periods)).map(|k| k as u32));
     }
     src
 }
@@ -947,5 +943,112 @@ impl Inference {
             ));
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn old_fill(periods: usize, block: usize, rng: &mut Mt) -> Vec<u32> {
+        let nb = periods.div_ceil(block);
+        let mut perm: Vec<usize> = (0..nb).collect();
+        for i in (1..nb).rev() {
+            perm.swap(i, rng.usize_below(i + 1));
+        }
+        let mut src = vec![0u32; periods];
+        for b in 0..nb {
+            let start = b * block;
+            let len = block.min(periods - start);
+            let s_start = perm[b] * block;
+            let s_len = block.min(periods - s_start);
+            for off in 0..len {
+                src[start + off] = (s_start + off % s_len) as u32;
+            }
+        }
+        src
+    }
+
+    fn grid() -> Vec<(usize, usize, u32)> {
+        let mut v = Vec::new();
+        for periods in 0..=60usize {
+            for block in 1..=periods.max(1) + 2 {
+                for seed in 0..20u32 {
+                    v.push((periods, block, seed));
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn permuted_sources_is_a_permutation() {
+        let g = grid();
+        assert_eq!(g.len(), 39_060);
+        for (periods, block, seed) in g {
+            let mut src = permuted_sources(periods, block, &mut Mt::new(seed));
+            src.sort_unstable();
+            let want: Vec<u32> = (0..periods as u32).collect();
+            assert_eq!(src, want, "periods {periods} block {block} seed {seed}");
+        }
+    }
+
+    #[test]
+    fn permuted_sources_keeps_blocks_contiguous() {
+        for (periods, block, seed) in grid() {
+            let src = permuted_sources(periods, block, &mut Mt::new(seed));
+            let mut runs: Vec<(u32, usize)> = Vec::new();
+            for &k in &src {
+                match runs.last_mut() {
+                    Some((s, n)) if *s as usize + *n == k as usize && k as usize % block != 0 => *n += 1,
+                    _ => runs.push((k, 1)),
+                }
+            }
+            let rem = periods % block;
+            let mut short = 0;
+            for &(s, n) in &runs {
+                assert_eq!(s as usize % block, 0, "periods {periods} block {block} seed {seed}");
+                if n != block {
+                    assert_eq!(n, rem, "periods {periods} block {block} seed {seed}");
+                    short += 1;
+                }
+            }
+            assert_eq!(short, usize::from(rem != 0), "periods {periods} block {block} seed {seed}");
+        }
+    }
+
+    #[test]
+    fn permuted_sources_divisible_draws_are_unchanged() {
+        for (periods, block) in [(720, 24), (2184, 168), (12, 3), (8, 8), (6, 1)] {
+            for seed in 0..50u32 {
+                let new = permuted_sources(periods, block, &mut Mt::new(seed));
+                let old = old_fill(periods, block, &mut Mt::new(seed));
+                assert_eq!(new, old, "periods {periods} block {block} seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn permuted_sources_known_answers() {
+        let old: Vec<Vec<u32>> = (0..6).map(|s| old_fill(5, 2, &mut Mt::new(s))).collect();
+        let want_old: Vec<Vec<u32>> = vec![
+            vec![0, 1, 2, 3, 4],
+            vec![0, 1, 4, 4, 2],
+            vec![4, 4, 2, 3, 0],
+            vec![4, 4, 0, 1, 2],
+            vec![4, 4, 0, 1, 2],
+            vec![2, 3, 0, 1, 4],
+        ];
+        assert_eq!(old, want_old);
+        let new: Vec<Vec<u32>> = (0..6).map(|s| permuted_sources(5, 2, &mut Mt::new(s))).collect();
+        let want: Vec<Vec<u32>> = vec![
+            vec![0, 1, 2, 3, 4],
+            vec![0, 1, 4, 2, 3],
+            vec![4, 2, 3, 0, 1],
+            vec![4, 0, 1, 2, 3],
+            vec![4, 0, 1, 2, 3],
+            vec![2, 3, 0, 1, 4],
+        ];
+        assert_eq!(new, want);
     }
 }
