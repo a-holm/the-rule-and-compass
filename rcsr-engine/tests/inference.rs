@@ -518,3 +518,9 @@ fn bootstrap_p_is_undefined_for_a_non_finite_mean_with_finite_draws() {
     }
     assert!(bootstrap_p_mean_positive(&[0.5, 0.25], &d).is_finite());
 }
+
+#[test]
+fn bootstrap_p_skips_non_finite_draws() {
+    let d = Draws { means: vec![0.1, f64::NAN, 0.3, -0.2], sharpes: Vec::new() };
+    assert_eq!(bootstrap_p_mean_positive(&[0.5, 0.25], &d), 1.0 / 4.0);
+}
