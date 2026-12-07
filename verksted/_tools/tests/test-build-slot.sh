@@ -102,7 +102,7 @@ check fd8-held-elsewhere-nested "$(grep -c 'nested in' "$T/err")" 0
 
 # nested-keeps-lock: the nested command keeps the slot after its parent job ended, until it ends itself
 vclock_reset
-mkfifo "$T/up" "$T/go"
+fifo_make "$T/up" "$T/go"
 parent_hold=
 [ -z "${RCSR_TEST_PARENT_HOLD:-}" ] || { mkfifo "$T/hold"; parent_hold="read -r _ < \"$T/hold\"; "; }
 set -m
@@ -110,11 +110,11 @@ set -m
 parent=$!
 set +m
 BG_PIDS+=("$parent")
-read -r _ < "$T/up"
+fifo_read "$T/up" nested-up
 [ -z "${RCSR_TEST_READY_FILE:-}" ] || echo up > "$RCSR_TEST_READY_FILE"
 wait "$parent"
 flock -n "$T/slots/slot1.lock" true; check nested-keeps-lock-held $? 1
-echo go > "$T/go"
+fifo_put "$T/go" go
 flock "$T/slots/slot1.lock" true; check nested-keeps-lock-freed $? 0
 check nested-keeps-lock-line "$(grep -c 'nested in slot1.lock' "$T/err")" 1
 

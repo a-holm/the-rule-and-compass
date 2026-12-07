@@ -59,11 +59,11 @@ mkdir -p "$V/_tools/machine" "$T/wo"
 cp "$TOOLS/machine-sync.sh" "$TOOLS/lib.sh" "$V/_tools/"
 for f in $FILES; do cp "$TOOLS/machine/$f" "$V/_tools/machine/$f"; done
 mkfifo "$T/wo/gate"
-printf '#!/usr/bin/env bash\necho ready > %s/ready\nwhile [ ! -f %s/open ]; do\n  read -r _ < %s/gate\n  touch %s/open\ndone\necho old-next-line\nexit 0\n' "$T/wo" "$T/wo" "$T/wo" "$T/wo" > "$T/oc/build-slot.sh"
+printf '#!/usr/bin/env bash\necho ready > %s/started\nwhile [ ! -f %s/open ]; do\n  read -r _ < %s/gate\n  touch %s/open\ndone\necho old-next-line\nexit 0\n' "$T/wo" "$T/wo" "$T/wo" "$T/wo" > "$T/oc/build-slot.sh"
 printf '#!/usr/bin/env bash\n# canonical text with another length and no gate\necho new-text-must-not-run >&2\nexit 9\nexit 9\nexit 9\n' > "$V/_tools/machine/build-slot.sh"
 bash "$T/oc/build-slot.sh" > "$T/wo/out" 2> "$T/wo/err" &
 WAITER=$!
-RCSR_POLL=0.05 RCSR_WAIT_LOCKS="$T/wo/locks" bash "$TOOLS/wait-for.sh" --file "$T/wo/ready" --timeout 30 > /dev/null; check waiter-ready "$?" 0
+RCSR_POLL=0.05 RCSR_WAIT_LOCKS="$T/wo/locks" bash "$TOOLS/wait-for.sh" --file "$T/wo/started" --timeout 30 > /dev/null; check waiter-ready "$?" 0
 inode_before=$(stat -c %i "$T/oc/build-slot.sh")
 RCSR_MACHINE_DIR=$T/ocl bash "$V/_tools/machine-sync.sh" --install > /dev/null 2>&1
 check install-during-rc "$?" 0

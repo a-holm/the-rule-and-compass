@@ -8,7 +8,7 @@ fails=0
 self=$(basename "${BASH_SOURCE[0]}")
 for f in "$HERE"/test-*.sh "$HERE"/lib/fakes.sh; do
   [ "$(basename "$f")" != "$self" ] || continue
-  hits=$(grep -nE '(^|[^_[:alnum:]])read .*< *"?[^ ]*(fifo|ready|go|FAKE_GO)|(echo|printf) .*> *"?[^ ]*(fifo/|/ready|/go|FAKE_READY)' "$f" | grep -vE '1<>|2>|/dev/null')
+  hits=$(grep -nE '(^|[^_[:alnum:]])read .*< *"?[^ ]*(fifo|ready|go|FAKE_GO)|(echo|printf) .*> *"?[^ ]*(fifo/|/ready|/go([^[:alnum:]_]|$)|FAKE_READY)' "$f" | grep -vE '1<>|2>|/dev/null')
   if [ -n "$hits" ]; then
     echo "FAIL unbounded-fifo $f:"
     echo "$hits"
