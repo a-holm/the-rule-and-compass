@@ -123,7 +123,7 @@ printf 'kill "$1"\nwhile [ -r "/proc/$1/stat" ] && [ "$(cut -d" " -f3 "/proc/$1/
 # wait-line-long-command: the command line in the line is cut to 80 characters
 vclock_reset
 long=$(printf 'x%.0s' $(seq 1 100))
-exec {HOLD_FD}< <(exec 9> "$T/slots/slot1.lock" && flock 9 && echo ready && exec -a "$long" sleep infinity)
+exec {HOLD_FD}< <(exec 9> "$T/slots/slot1.lock" && flock 9 && echo ready && exec -a "$long" tail -f /dev/null)
 HOLD_PID=$!
 read -r _ <&"$HOLD_FD"
 vclock_at 5 "bash '$T/killwait.sh' $HOLD_PID"
@@ -163,19 +163,20 @@ check wait-line-no-proc-locks-polls "$(polls)" 1
 vclock_reset
 hold "exec 9> $(printf %q "$T/slots/slot1.lock") && flock 9"; check gave-up-holder $? 0
 RCSR_BUILD_SLOTS=1 slot true 2> "$T/err"; rc=$?
-holder=$HOLD_PID
+holder=$HOLD_PID; hcmd=$(tr "\0" " " < "/proc/$HOLD_PID/cmdline" | sed "s/ *$//")
+check wait-line-holder-cmd-read "${hcmd:+ok}" ok
 release
 check gave-up-unchanged-rc "$rc" 75
 check gave-up-unchanged-polls "$(polls)" 1440
 check gave-up-unchanged-msg "$(grep -c 'gave up waiting' "$T/err")" 1
 check wait-line-count "$(grep -c '^\[build-slot\] waiting for a slot:' "$T/err")" 12
 check wait-line-first "$(grep -m 1 '^\[build-slot\] waiting for a slot:' "$T/err")" \
-  "[build-slot] waiting for a slot: 0 s so far, 1 slot(s) in force: slot1 held by pid $holder (sleep infinity)"
+  "[build-slot] waiting for a slot: 0 s so far, 1 slot(s) in force: slot1 held by pid $holder ($hcmd)"
 check wait-line-second "$(grep '^\[build-slot\] waiting for a slot:' "$T/err" | sed -n 2p | cut -d, -f1)" \
   '[build-slot] waiting for a slot: 600 s so far'
 check wait-line-last "$(grep '^\[build-slot\] waiting for a slot:' "$T/err" | tail -n 1 | cut -d, -f1)" \
   '[build-slot] waiting for a slot: 6600 s so far'
-check wait-line-same-holder "$(grep -c "slot1 held by pid $holder (sleep infinity)\$" "$T/err")" 12
+check wait-line-same-holder "$(grep -c "slot1 held by pid $holder ($hcmd)\$" "$T/err")" 12
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails failure(s)"
