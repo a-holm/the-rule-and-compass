@@ -188,7 +188,7 @@ verksted/_tools/sanitize-all.sh "$W" "$N" [--only <binary>]... [--dry-run]   # t
 ## Pinned binaries and paired runs
 
 ```sh
-verksted/_tools/bin-pin.sh "$W" <dest-dir> rcsr                 # copy, sha256, revision; runs it with --version
+verksted/_tools/bin-pin.sh "$W" <dest-dir> rcsr                 # copy, sha256 of the copy, revision; runs it with --version; an identical re-pin keeps the record, a source that changes during the copy is refused
 verksted/_tools/ab-pair.sh --label <name> --a <bin> --b <bin> --seeds 1,2,3 -- <args with {seed}>
 ```
 
