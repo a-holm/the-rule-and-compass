@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: test-merge-guard.sh
-# Hermetic test of merge-guard.sh: a temp bare origin, a clone, a fake gh and a hand-written stamp.
-# Cases: pre_ok, pre_base_moved, pre_head_moved, pre_no_stamp, post_same_tree, post_race, usage.
+# Hermetic test of merge-guard.sh: a temp bare origin, a clone, a second clone that moves the base, a fake gh and a hand-written stamp.
+# Cases: pre_ok, pre_head_moved, pre_no_stamp, pre_incomplete_stamp, pre_base_moved, post_race, post_same_tree, usage.
 # Writes: a temp dir that it removes.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -68,18 +68,31 @@ check pre_head_moved_msg "$(grep -c '^head moved' <<<"$out")" 1
 out=$(run 8 --pre); check pre_no_stamp_rc "$?" 1
 check pre_no_stamp_msg "$(grep -c '^no stamp' <<<"$out")" 1
 
-# another PR merges into the base after the stamp
-git_q -C "$T/clone" checkout -q -b other main
-printf 'other\n' > "$T/clone/other.txt"
-git_q -C "$T/clone" add -A
-git_q -C "$T/clone" commit -q -m other
-git_q -C "$T/clone" checkout -q main
-git_q -C "$T/clone" merge -q --ff-only other
-git_q -C "$T/clone" push -q origin main
+# pre_incomplete_stamp: a stamp without tree=, then one with an empty tree=
+mkdir -p "$T/local/verifier/9"
+stamp9=$T/local/verifier/9/merged.stamp
+incomplete="no stamp: $stamp9 is incomplete; run verify-merged.sh 9 --lints"
+printf 'base=%s\nhead=%s\n' "$base" "$head" > "$stamp9"
+out=$(run 9 --pre); check pre_incomplete_stamp_rc "$?" 1
+check pre_incomplete_stamp_msg "$(grep -cxF "$incomplete" <<<"$out")" 1
+printf 'base=%s\nhead=%s\ntree=\n' "$base" "$head" > "$stamp9"
+out=$(run 9 --pre); check pre_incomplete_stamp_empty_tree_rc "$?" 1
+check pre_incomplete_stamp_empty_tree_msg "$(grep -cxF "$incomplete" <<<"$out")" 1
+
+# another PR merges into the base after the stamp; $T/clone does not see it until --pre fetches
+git_q clone -q "$T/origin.git" "$T/clone2" 2> /dev/null
+printf 'other\n' > "$T/clone2/other.txt"
+git_q -C "$T/clone2" add -A
+git_q -C "$T/clone2" commit -q -m other
+git_q -C "$T/clone2" push -q origin main
 
 # pre_base_moved
 out=$(run 7 --pre); check pre_base_moved_rc "$?" 1
 check pre_base_moved_msg "$(grep -c '^base moved: stamp ' <<<"$out")" 1
+
+# bring $T/clone to the moved base
+git_q -C "$T/clone" fetch -q origin
+git_q -C "$T/clone" merge -q --ff-only origin/main
 
 # post_race: the merge happened on the moved base, the tree carries the extra file
 git_q -C "$T/clone" checkout -q --detach main
