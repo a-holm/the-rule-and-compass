@@ -70,15 +70,20 @@ FAKE
   chmod +x "$1/sleep"
 }
 
+# hold_ready: reads the holder's first line from $HOLD_FD, waiting at most FIFO_WAIT seconds (default 30). Returns 0 when it is ready.
+hold_ready() {
+  local line=
+  read -t "${FIFO_WAIT:-30}" -r line <&"$HOLD_FD"
+  [ "$line" = ready ]
+}
+
 # hold <commands>: runs <commands> in a process substitution, then prints ready and execs the blocker there, so the
 # holder keeps its cwd, its locks and its pid. Sets HOLD_PID and HOLD_FD. Returns 0 once the holder printed ready,
-# 1 when it ended first (read sees end of file). No deadline either way.
+# 1 when it ended first (end of file) or printed nothing within FIFO_WAIT seconds.
 hold() {
   exec {HOLD_FD}< <(eval "$1" && echo ready && exec sleep infinity)
   HOLD_PID=$!
-  local line=
-  read -r line <&"$HOLD_FD"
-  [ "$line" = ready ]
+  hold_ready
 }
 release() {
   kill "$HOLD_PID" 2> /dev/null

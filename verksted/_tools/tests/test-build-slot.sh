@@ -104,9 +104,9 @@ check fd8-held-elsewhere-nested "$(grep -c 'nested in' "$T/err")" 0
 vclock_reset
 fifo_make "$T/up" "$T/go"
 parent_hold=
-[ -z "${RCSR_TEST_PARENT_HOLD:-}" ] || { mkfifo "$T/hold"; parent_hold="read -r _ < \"$T/hold\"; "; }
+[ -z "${RCSR_TEST_PARENT_HOLD:-}" ] || { mkfifo "$T/hold"; parent_hold=". \"$FIFO_LIB\"; fifo_line \"$T/hold\"; "; }
 set -m
-( RCSR_BUILD_SLOTS=1 slot bash -c "bash '$S' bash -c 'echo up > \"$T/up\"; read -r _ < \"$T/go\"' & ${parent_hold}exit 0" > /dev/null 2> "$T/err" ) &
+( RCSR_BUILD_SLOTS=1 slot bash -c "bash '$S' bash -c '. \"$FIFO_LIB\"; fifo_put \"$T/up\" up; fifo_line \"$T/go\"' & ${parent_hold}exit 0" > /dev/null 2> "$T/err" ) &
 parent=$!
 set +m
 BG_PIDS+=("$parent")
@@ -133,7 +133,7 @@ vclock_reset
 long=$(printf 'x%.0s' $(seq 1 100))
 exec {HOLD_FD}< <(exec 9> "$T/slots/slot1.lock" && flock 9 && echo ready && exec -a "$long" tail -f /dev/null)
 HOLD_PID=$!
-read -r _ <&"$HOLD_FD"
+hold_ready
 vclock_at 5 "bash '$T/killwait.sh' $HOLD_PID"
 RCSR_BUILD_SLOTS=1 slot true 2> "$T/err"; rc=$?
 release
