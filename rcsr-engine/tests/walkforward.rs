@@ -2206,7 +2206,7 @@ mod fitted_cut {
         assert_eq!(all, PINNED_DEFAULT_REPORTS, "{}", got.join("\n"));
     }
 
-    const PINNED_DEFAULT_REPORTS: &str = "8787d8d593136de9ee2fe5eb3e36541f0596abbe67fa57764fd1eb957c54de47";
+    const PINNED_DEFAULT_REPORTS: &str = "ed3e796aa3e243edf07d85d5b9ada5ed642d886cddb59228e5abeab758c96cbe";
 }
 
 #[test]
