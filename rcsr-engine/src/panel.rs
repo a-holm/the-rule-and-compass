@@ -1779,11 +1779,11 @@ pub fn run(args: &[String]) -> ! {
                 i += 1;
             }
             "--start" => {
-                start = crate::lockbox::parse_time(&val(i));
+                start = Some(time_flag("--start", &val(i)));
                 i += 1;
             }
             "--end" => {
-                end = crate::lockbox::parse_time(&val(i));
+                end = Some(time_flag("--end", &val(i)));
                 i += 1;
             }
             "--allow-lockbox" => allow_lockbox = true,
@@ -2160,6 +2160,13 @@ fn fail(msg: &str) -> ! {
     std::process::exit(3);
 }
 
+fn time_flag(flag: &str, text: &str) -> i64 {
+    crate::lockbox::parse_time_checked(text).unwrap_or_else(|e| {
+        eprintln!("error: {} '{}': {}", flag, text, e);
+        std::process::exit(2);
+    })
+}
+
 pub(crate) fn jstr(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -2201,8 +2208,9 @@ BUILD / AUDIT:
   --group-rows <n>        column-store group size (default 65536)
   --bar-seconds <n>       bar spacing for gap counts (default 86400; use 3600
                           for an hourly panel, 900 for 15m)
-  --start <epoch|date>    build window start (default: panel first bar)
-  --end <epoch|date>      build window end (default: panel last bar)
+  --start <epoch|date>    build window start (default: panel first bar); epoch seconds or
+                          `YYYY-MM-DD[THH:MM:SS][Z]` (UTC), as for --locked-test; an invalid value exits 2
+  --end <epoch|date>      build window end (default: panel last bar); same forms and exit code as --start
   --allow-lockbox         permit a window inside the guarded box (declared final test only)
   --locked-test <START,END>
                           build (hourly v2): declare the protocol locked test (UTC,
