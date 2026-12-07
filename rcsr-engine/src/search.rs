@@ -12831,6 +12831,32 @@ mod tests {
         assert!(fixed_position_archived(&abs_x, &cfg));
     }
 
+    #[test]
+    fn fixed_position_filter_judges_cancellation_trees() {
+        let s = sample();
+        let with_fit = Config { fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        let no_fit = Config { fit_iters: 0, fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        assert!(with_fit.fit_iters > 0);
+        let x = || input(0);
+        let un = |op: Op, a: Node| node(op, vec![a]);
+        let bin = |op: Op, a: Node, b: Node| node(op, vec![a, b]);
+        let rejected = [bin(Op::Sub, x(), x()), un(Op::Abs, bin(Op::Sub, x(), x()))];
+        let kept = [
+            un(Op::Abs, bin(Op::Sub, un(Op::Abs, x()), x())),
+            un(Op::Square, bin(Op::Add, un(Op::Abs, x()), x())),
+        ];
+        for cfg in [&with_fit, &no_fit] {
+            for tree in &rejected {
+                assert!(fixed_position_rejected_before_fit(tree, cfg), "fit_iters {}", cfg.fit_iters);
+                assert!(fixed_position_archived(tree, cfg));
+            }
+            for tree in &kept {
+                assert!(!fixed_position_rejected_before_fit(tree, cfg), "fit_iters {}", cfg.fit_iters);
+                assert!(!fixed_position_archived(tree, cfg));
+            }
+        }
+    }
+
     /// #848: the filter is a saved search setting and off by default.
     #[test]
     fn reject_fixed_position_is_a_saved_search_setting() {
