@@ -470,3 +470,42 @@ fn min_btl_monotone_and_bounded() {
         }
     }
 }
+
+#[test]
+fn null_p_is_undefined_for_an_undefined_statistic() {
+    let d: Vec<f64> = (0..99).map(|i| i as f64 / 99.0).collect();
+    assert!(null_p(f64::NAN, &d).is_nan());
+    assert!(null_p(f64::INFINITY, &d).is_nan());
+    assert!(null_p(f64::NEG_INFINITY, &d).is_nan());
+}
+
+#[test]
+fn null_p_skips_non_finite_draws() {
+    assert_eq!(null_p(0.5, &[0.0, 1.0, f64::NAN, 2.0]), 3.0 / 4.0);
+    assert!(null_p(0.0, &[f64::NAN; 99]).is_nan());
+    assert!(null_p(0.0, &[]).is_nan());
+}
+
+#[test]
+fn null_p_finite_inputs_are_unchanged() {
+    let mut rng = Mt::new(1546);
+    for case in 0..1000 {
+        let b = 1 + (rng.next_f64() * 200.0) as usize % 200;
+        let round = |v: f64| ((2.0 * v - 1.0) * 100.0).round() / 100.0;
+        let draws: Vec<f64> = (0..b).map(|_| round(rng.next_f64())).collect();
+        let observed = round(rng.next_f64());
+        let count = draws.iter().filter(|&&v| v >= observed).count();
+        let want = (1.0 + count as f64) / (b as f64 + 1.0);
+        assert_eq!(null_p(observed, &draws).to_bits(), want.to_bits(), "case {case}");
+    }
+}
+
+#[test]
+fn bootstrap_p_is_undefined_for_a_non_finite_mean() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut x: Vec<f64> = (0..40).map(|i| ((i * 7) % 11) as f64 / 10.0 - 0.4).collect();
+        x[13] = bad;
+        let b = block_bootstrap(&x, 5, 999, 3, 365.0, 0.95);
+        assert!(b.p_mean_positive.is_nan(), "{bad}: {}", b.p_mean_positive);
+    }
+}

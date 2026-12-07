@@ -12266,7 +12266,9 @@ OPTIONS:
                              symbols; p is null under 20 distinct shifts; with
                              D <= B distinct shifts all D are evaluated once and
                              p = (1+count)/(D+1))
-                             (default 0 = off); p = (1+count)/(B+1)
+                             (default 0 = off); p = (1+count)/(B+1); a p is null
+                             when its statistic is undefined, and draws that are
+                             not finite are left out of the count and of B
   --trials <N>               total trials behind the candidates, the N of the
                              DSR. Default: the run's candidates_evaluated when a
                              window is in sample (the front size when the run has no
