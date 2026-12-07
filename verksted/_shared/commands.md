@@ -159,7 +159,7 @@ Ticket PRs merge into the integration branch only, squashed, by the verifier. `m
 ```sh
 gh issue close "$N" --reason completed
 verksted/_tools/wt-done.sh "$N" --dry-run       # prints the actions
-verksted/_tools/wt-done.sh "$N"                 # worktree, local and remote branch; refuses unless clean and merged
+verksted/_tools/wt-done.sh "$N"                 # worktree, local and remote branch; refuses unless clean, merged, and the branch tip is in the merged PR
 verksted/_tools/wt-done.sh "$N" --pr <pr>       # worktree already removed by the merge: deletes leftover branches, exit 0 "already gone" when the PR is MERGED
 test ! -e "$W"
 ```
