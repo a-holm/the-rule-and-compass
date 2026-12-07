@@ -281,11 +281,34 @@ fn golden_files_have_the_declared_shape() {
     assert!(formal_vectors::vectors("no_such_model", 5000, 1).is_none());
 }
 
-/// Every field of `ArithLaws` has a test of the same name in `ieee_order_laws.rs`, and no law
-/// test is left without a field.
+/// Names of the tests in `src`; `Err` names a test that carries `#[ignore`.
+fn law_tests(src: &str) -> Result<Vec<&str>, String> {
+    let mut tests = Vec::new();
+    let mut attrs: Vec<&str> = Vec::new();
+    for l in src.lines() {
+        let t = l.trim();
+        if t.starts_with("#[") {
+            attrs.push(t);
+        } else if let Some(n) = t.strip_prefix("fn ").and_then(|r| r.split_once('(')).map(|p| p.0) {
+            if attrs.contains(&"#[test]") {
+                if attrs.iter().any(|a| a.starts_with("#[ignore")) {
+                    return Err(format!("law test {n} is ignored"));
+                }
+                tests.push(n);
+            }
+            attrs.clear();
+        } else if !t.starts_with("//") {
+            attrs.clear();
+        }
+    }
+    Ok(tests)
+}
+
+/// Every field of `ArithLaws` has a test of the same name in `ieee_order_laws.rs`, no law test is
+/// left without a field, and no law test is `#[ignore]`d.
 #[test]
 fn law_fields_have_tests() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let root = root();
     let lean = std::fs::read_to_string(root.join("formal/core/RcsrCore/FlatBound/Interval/Laws.lean")).unwrap();
     let rust = std::fs::read_to_string(root.join("rcsr-engine/tests/ieee_order_laws.rs")).unwrap();
     let start = lean.find("structure ArithLaws").expect("structure ArithLaws");
@@ -294,16 +317,11 @@ fn law_fields_have_tests() {
         .filter_map(|l| l.strip_prefix("  ").filter(|r| !r.starts_with(' ')).and_then(|r| r.split_once(" : ∀")).map(|p| p.0))
         .collect();
     assert_eq!(fields.len(), 18, "fields of ArithLaws: {fields:?}");
-    let mut tests: Vec<&str> = Vec::new();
-    let mut next = false;
-    for l in rust.lines() {
-        if next {
-            if let Some(n) = l.strip_prefix("fn ").and_then(|r| r.split_once('(')).map(|p| p.0) {
-                tests.push(n);
-            }
-        }
-        next = l == "#[test]";
-    }
+    let tests = law_tests(&rust).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(law_tests("#[ignore]\n#[test]\nfn a() {}\n"), Err("law test a is ignored".to_string()));
+    assert_eq!(law_tests("#[test]\n#[ignore = \"x\"]\nfn b() {}\n"), Err("law test b is ignored".to_string()));
+    assert_eq!(law_tests("#[test]\n/// doc\nfn c() {}\n"), Ok(vec!["c"]));
+    assert_eq!(law_tests("fn helper() {}\n#[test]\nfn d() {}\n"), Ok(vec!["d"]));
     for f in &fields {
         assert!(tests.contains(f), "law {f} has no test");
     }
