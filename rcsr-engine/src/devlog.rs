@@ -1716,4 +1716,20 @@ mod tests {
             Some("patience")
         );
     }
+
+    /// #1438: `run_end` prints the refit worker busy seconds, and `null` when there is no device ledger.
+    #[test]
+    fn run_end_prints_the_refit_busy_spread() {
+        let end = run_end_json(&RunEnd {
+            fit_refit_busy_min_s: Some(1.25),
+            fit_refit_busy_max_s: Some(2.5),
+            ..RunEnd::default()
+        });
+        let parsed = Json::parse(&end).unwrap();
+        assert_eq!(parsed.get("fit_refit_busy_min_s").and_then(|v| v.as_f64()), Some(1.25));
+        assert_eq!(parsed.get("fit_refit_busy_max_s").and_then(|v| v.as_f64()), Some(2.5));
+        let none = Json::parse(&run_end_json(&RunEnd::default())).unwrap();
+        assert!(none.get("fit_refit_busy_min_s").is_some_and(|v| v.as_f64().is_none()));
+        assert!(none.get("fit_refit_busy_max_s").is_some_and(|v| v.as_f64().is_none()));
+    }
 }
