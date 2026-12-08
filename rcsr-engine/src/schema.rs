@@ -102,7 +102,7 @@ pub const OPTIONS: &[(&str, &str, &str, &str)] = &[
         ("--train-select", "string", "none", "rows where this expression is > 0 go to training (overrides --split)"),
         ("--test-select", "string", "none", "rows where this expression is > 0 go to test (overrides --split)"),
         ("--split", "enum", "random", "random | temporal | group | temporal-group | temporal-intervals | auto; temporal/panel choices and purge rules are in docs/time-series.md; temporal-intervals is set by --split-table"),
-        ("--time", "string", "none", "time/ordering column (implies temporal); epoch numbers or ISO 8601 with Z/+-HH:MM offsets"),
+        ("--time", "string", "none", "time/ordering column (implies temporal); epoch numbers or ISO 8601 with Z/+-HH:MM offsets; the year has four digits"),
         ("--date-only", "enum", "error", "date-only values: error | utc-midnight | session-close (21:00 UTC)"),
         ("--time-unit", "enum", "auto", "numeric time unit: s | ms | us | ns (default auto-detect; mixed/out-of-range refuses)"),
         ("--tz", "string", "UTC", "fixed UTC offset for offset-less timestamps: UTC or +-HH:MM; named zones are refused"),
