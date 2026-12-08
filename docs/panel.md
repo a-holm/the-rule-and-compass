@@ -373,7 +373,7 @@ validator or runner:
    literal. A `--retired` record that covers the protocol default drops the
    default from the guard; the 2026H2 literal is not added. START and END are
    epoch seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible date or
-   clock, another form, or an 8-digit compact date such as 20300601 is refused.
+   clock, another form, or an 8-digit compact date such as 20300601 is refused (exit 2).
 2. The 2026H2 literal `[2026-07-01, 2027-01-01)` only for undeclared data, the
    protocol default and `--lockbox none`. Its refusal text and exit code are unchanged.
 

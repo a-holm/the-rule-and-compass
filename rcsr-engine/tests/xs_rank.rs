@@ -175,7 +175,7 @@ fn panel_rank_refuses_bad_input() {
     let (panel, _) = panel_fixture(&dir);
     let out = p(&dir, "o.rcsb");
     let bad_name = rcsr(&["panel", "rank", "--data", &panel, "--column", "lbl_h1_fwd", "--name", "rank_h1", "--out", &out]);
-    assert_eq!(code(&bad_name), 3);
+    assert_eq!(code(&bad_name), 2);
     assert!(stderr(&bad_name).contains("lbl_<label>_xs"), "{}", stderr(&bad_name));
     let no_col = rcsr(&["panel", "rank", "--data", &panel, "--column", "nope", "--name", "lbl_h1_xs", "--out", &out]);
     assert_eq!(code(&no_col), 3);
@@ -183,9 +183,98 @@ fn panel_rank_refuses_bad_input() {
     assert_eq!(code(&no_spec_entry), 3);
     assert!(stderr(&no_spec_entry).contains("no forward_return entry"), "{}", stderr(&no_spec_entry));
     let one = rcsr(&["panel", "rank", "--data", &panel, "--column", "lbl_h1_fwd", "--name", "lbl_h1_xs", "--out", &out, "--min-members", "1"]);
-    assert_eq!(code(&one), 3);
+    assert_eq!(code(&one), 2);
     let same = rcsr(&["panel", "rank", "--data", &panel, "--column", "lbl_h1_fwd", "--name", "lbl_h1_xs", "--out", &panel]);
-    assert_eq!(code(&same), 3);
+    assert_eq!(code(&same), 2);
+}
+
+/// `panel` has no declaration; `p2` declares 1700000000..1700100000; `p3` declares an unreadable range.
+fn lockbox_fixtures(dir: &Path) -> (String, String, String) {
+    let (panel, _) = panel_fixture(dir);
+    let mut copies = Vec::new();
+    for (name, manifest) in [
+        ("p2", "{\"locked_test\":{\"start\":1700000000,\"end\":1700100000}}"),
+        ("p3", "{\"locked_test\":{\"start\":5}}"),
+    ] {
+        let path = p(dir, &format!("{name}.rcsb"));
+        std::fs::copy(&panel, &path).unwrap();
+        std::fs::write(p(dir, &format!("{name}.targets.json")), FWD_SPEC).unwrap();
+        std::fs::write(format!("{path}.manifest.json"), manifest).unwrap();
+        copies.push(path);
+    }
+    let p3 = copies.pop().unwrap();
+    let p2 = copies.pop().unwrap();
+    (panel, p2, p3)
+}
+
+fn rank_with(data: &str, out: &str, extra: &[&str]) -> Output {
+    let mut args = vec!["panel", "rank", "--data", data, "--column", "lbl_h1_fwd", "--name", "lbl_h1_xs", "--min-members", "2", "--out", out];
+    args.extend_from_slice(extra);
+    rcsr(&args)
+}
+
+#[test]
+fn panel_rank_lockbox_flag_exit_codes() {
+    let (_scratch, dir) = scratch();
+    let (panel, p2, p3) = lockbox_fixtures(&dir);
+    let rows: [(&str, &str, Option<&str>, i32, &str); 14] = [
+        ("panel", &panel, None, 0, ""),
+        ("panel", &panel, Some("2030-06-01,2030-09-01"), 0, ""),
+        ("panel", &panel, Some("none"), 0, ""),
+        ("panel", &panel, Some("2030-02-30,2030-04-01"), 2, "bad lockbox start '2030-02-30': day 30 is out of range for 2030-02"),
+        ("panel", &panel, Some("2030-06-01,2030-13-01"), 2, "bad lockbox end '2030-13-01': month 13 is out of range"),
+        ("panel", &panel, Some("20300601,20300901"), 2, "looks like a compact date; write 2030-06-01, or epoch seconds"),
+        ("panel", &panel, Some("foo,bar"), 2, "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS"),
+        ("panel", &panel, Some("2030-06-01"), 2, "must be START,END"),
+        ("panel", &panel, Some("2030-09-01,2030-06-01"), 2, "lockbox end must be after start"),
+        ("p2", &p2, None, 0, ""),
+        ("p2", &p2, Some("2030-06-01,2030-09-01"), 2, "does not cover the declared locked test"),
+        ("p2", &p2, Some("none"), 2, "--lockbox none is refused"),
+        ("p2", &p2, Some("2030-02-30,2030-04-01"), 2, "bad lockbox start"),
+        ("p3", &p3, None, 3, "unreadable locked_test declaration"),
+    ];
+    for (i, (label, data, flag, want, fragment)) in rows.iter().enumerate() {
+        let out = p(&dir, &format!("out{i}.rcsb"));
+        let o = match flag {
+            Some(f) => rank_with(data, &out, &["--lockbox", f]),
+            None => rank_with(data, &out, &[]),
+        };
+        assert_eq!(code(&o), *want, "{label} --lockbox {flag:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains(fragment), "{label} --lockbox {flag:?}: {}", stderr(&o));
+    }
+}
+
+#[test]
+fn panel_rank_usage_errors_exit_2() {
+    let (_scratch, dir) = scratch();
+    let (panel, _) = panel_fixture(&dir);
+    let out = p(&dir, "o.rcsb");
+    let one = rank_with(&panel, &out, &["--min-members", "1"]);
+    assert_eq!(code(&one), 2, "{}", stderr(&one));
+    assert!(stderr(&one).contains("--min-members must be at least 2"), "{}", stderr(&one));
+    let bad_name = rcsr(&["panel", "rank", "--data", &panel, "--column", "lbl_h1_fwd", "--name", "bad_name", "--out", &out]);
+    assert_eq!(code(&bad_name), 2, "{}", stderr(&bad_name));
+    assert!(stderr(&bad_name).contains("must look like lbl_<label>_xs"), "{}", stderr(&bad_name));
+    let same = rank_with(&panel, &panel, &[]);
+    assert_eq!(code(&same), 2, "{}", stderr(&same));
+    assert!(stderr(&same).contains("--out must differ from --data"), "{}", stderr(&same));
+    let not_a_number = rank_with(&panel, &out, &["--min-members", "x"]);
+    assert_eq!(code(&not_a_number), 2, "{}", stderr(&not_a_number));
+    let unknown_flag = rank_with(&panel, &out, &["--bogus"]);
+    assert_eq!(code(&unknown_flag), 2, "{}", stderr(&unknown_flag));
+    let no_col = rcsr(&["panel", "rank", "--data", &panel, "--column", "nope", "--name", "lbl_h1_xs", "--out", &out]);
+    assert_eq!(code(&no_col), 3, "{}", stderr(&no_col));
+    let missing = rank_with(&p(&dir, "missing.rcsb"), &out, &[]);
+    assert_eq!(code(&missing), 3, "{}", stderr(&missing));
+}
+
+#[test]
+fn panel_rank_help_states_the_exit_codes() {
+    let o = rcsr(&["panel", "rank", "--help"]);
+    assert_eq!(code(&o), 0);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(text.contains("Exit 2: a usage error"), "{text}");
+    assert!(text.contains("Exit 3: input the command cannot use"), "{text}");
 }
 
 #[test]

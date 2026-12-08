@@ -149,20 +149,41 @@ fn xs_spec(name: &str, column: &str, source: &TargetSpec) -> TargetSpec {
     }
 }
 
-pub fn rank_panel(opts: &RankOptions) -> Result<RankReport, String> {
+struct Fail(i32, String);
+
+impl From<String> for Fail {
+    fn from(message: String) -> Self {
+        Fail(3, message)
+    }
+}
+
+impl From<&str> for Fail {
+    fn from(message: &str) -> Self {
+        Fail(3, message.to_string())
+    }
+}
+
+pub fn rank_panel(opts: &RankOptions) -> Result<RankReport, (i32, String)> {
+    rank_checked(opts).map_err(|Fail(code, message)| (code, message))
+}
+
+fn rank_checked(opts: &RankOptions) -> Result<RankReport, Fail> {
     if opts.min_members < 2 {
-        return Err("--min-members must be at least 2".to_string());
+        return Err(Fail(2, "--min-members must be at least 2".to_string()));
     }
     if !crate::labels::is_xs_column(&opts.name) {
-        return Err(format!(
-            "--name '{}' must look like lbl_<label>_xs: the registry knows the rank column as a label-family lead column",
-            opts.name
+        return Err(Fail(
+            2,
+            format!(
+                "--name '{}' must look like lbl_<label>_xs: the registry knows the rank column as a label-family lead column",
+                opts.name
+            ),
         ));
     }
     if Path::new(&opts.out) == Path::new(&opts.data) {
-        return Err("--out must differ from --data".to_string());
+        return Err(Fail(2, "--out must differ from --data".to_string()));
     }
-    let resolved = crate::lockbox::resolve(opts.lockbox.as_deref(), &opts.data).map_err(|e| e.message)?;
+    let resolved = crate::lockbox::resolve(opts.lockbox.as_deref(), &opts.data).map_err(|e| Fail(e.exit, e.message))?;
 
     let specs_path = match &opts.target_spec {
         Some(p) => p.clone(),
@@ -224,7 +245,7 @@ pub fn rank_panel(opts: &RankOptions) -> Result<RankReport, String> {
     let _ = std::fs::remove_file(&file);
     let output_sha256 = result?;
 
-    let floor = crate::lockbox::declared_embargo(&opts.data).map_err(|e| e.message)?.map(|(_, s)| s);
+    let floor = crate::lockbox::declared_embargo(&opts.data).map_err(|e| Fail(e.exit, e.message))?.map(|(_, s)| s);
     let schema = registry::write_schema_embargo(&opts.out, &opts.panel_version, resolved.range.as_ref(), resolved.also.as_ref(), floor)?;
     let body = format!(
         "{{\"schema\":{},\"targets\":[{}]}}\n",
@@ -253,6 +274,8 @@ pub fn usage_text() -> &'static str {
   --name must look like lbl_<label>_xs. The target spec entry (kind xs_rank, return_column
   --column) is added to <out stem>.targets.json. --target-spec names the file with the
   forward_return entry of --column (default <data stem>.targets.json).
+  Exit 2: a usage error (a bad flag value, a refused --lockbox). Exit 3: input the command cannot use
+  (a missing file or column, an unreadable lock declaration).
 "
 }
 
@@ -327,7 +350,7 @@ pub fn cli(args: &[String]) -> ! {
             );
             std::process::exit(0);
         }
-        Err(e) => fail(&e, 3),
+        Err((code, e)) => fail(&e, code),
     }
 }
 
