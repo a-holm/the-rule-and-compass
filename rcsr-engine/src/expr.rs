@@ -4750,6 +4750,38 @@ mod tests {
         assert_eq!(eval(&rows[9].0, &[]), 0.0);
     }
 
+    /// #1660: an infinite `exp` argument end that comes from an input sets no region, so
+    /// `fixed_position` at threshold 0 is long for `exp(x)` and for `1 / exp(a)` with `a` one of
+    /// `x`, `x + 700.5`, `2 * x`, `-x`, and none at threshold 1e-30. The `eval` rows beside it
+    /// are the inputs where those trees are not positive: underflow of `exp` below -745,
+    /// overflow of `exp` above 700, and a denominator below 1e-12 (NaN).
+    #[test]
+    fn exp_with_an_infinite_argument_end_is_a_limit() {
+        use Op::*;
+        let x = || input(0);
+        let one_over = |a: Node| bin(Div, constant(1.0), un(Exp, a));
+        let trees = [
+            ("1 / exp(x)", one_over(x())),
+            ("1 / exp(x + 700.5)", one_over(bin(Add, x(), constant(700.5)))),
+            ("1 / exp(2 * x)", one_over(bin(Mul, constant(2.0), x()))),
+            ("1 / exp(-x)", one_over(un(Neg, x()))),
+            ("exp(x)", un(Exp, x())),
+        ];
+        for (name, tree) in &trees {
+            assert_eq!(fixed_position(tree, 0.0), Some(true), "{name} at threshold 0");
+            assert_eq!(fixed_position(tree, 1e-30), None, "{name} at threshold 1e-30");
+        }
+        let at = |tree: &Node, v: f64| eval(tree, &[v]);
+        assert_eq!(at(&trees[1].1, -1.0), 1.6255858439919856e-304);
+        assert_eq!(at(&trees[1].1, 0.0), 0.0);
+        assert_eq!(at(&trees[0].1, 700.0), 9.85967654375977e-305);
+        assert_eq!(at(&trees[0].1, 700.5), 0.0);
+        assert_eq!(at(&trees[4].1, -745.0), 5e-324);
+        assert_eq!(at(&trees[4].1, -746.0), 0.0);
+        assert!(at(&trees[0].1, -27.632).is_nan());
+        assert!(at(&trees[0].1, -27.631).is_finite());
+    }
+
     /// #1657: `gauss(g) / exp(c + logistic(x))` with a free `c`, where `g` is the input `y` or
     /// the input `x`. A `Some` from `fixed_position_for_any_constants` has to hold for every
     /// value of `c`, so the answer is `None` at thresholds 0 and 1e-30. The filled-in
