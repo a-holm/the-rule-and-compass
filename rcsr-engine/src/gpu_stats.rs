@@ -1111,6 +1111,22 @@ impl GpuStats {
 mod tests {
     use super::*;
 
+    /// #1438: the busy seconds sum over refit calls and over chunks; a non-finite or negative value adds nothing.
+    #[test]
+    fn refit_busy_sums_over_calls_and_chunks() {
+        let mut a = RunLedger::new();
+        a.record_refit_busy(1.0, 2.0);
+        a.record_refit_busy(0.5, 1.5);
+        a.record_refit_busy(f64::INFINITY, 9.0);
+        a.record_refit_busy(f64::NAN, 9.0);
+        a.record_refit_busy(-3.0, -4.0);
+        assert_eq!((a.refit_busy_min_s(), a.refit_busy_max_s()), (1.5, 3.5));
+        let mut b = RunLedger::new();
+        b.record_refit_busy(0.25, 0.5);
+        a.absorb(&b);
+        assert_eq!((a.refit_busy_min_s(), a.refit_busy_max_s()), (1.75, 4.0));
+    }
+
     #[test]
     fn close_at_books_the_gap_as_host_other() {
         let mut l = RunLedger::new();
