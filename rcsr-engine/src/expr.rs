@@ -2134,7 +2134,9 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 
 /// #1641: an [`OutputRange`] with three facts. `region`: an operator of
 /// [`takes_a_value_on_a_region`], or an `exp` with a finite argument end above 700 (under `free`
-/// also an infinite one when the argument holds a free parameter), is among the
+/// also an infinite one when the argument holds a free parameter), or an `atan2` or `pow` with a
+/// constant operand that is, or under `free` may be, a value that makes it constant on a region
+/// (see `degenerate_operand`), is among the
 /// operators the value is computed from. `lo_open`, `hi_open`: the end is a limit of the real
 /// function and not a value of it: an infinite end, `gauss` at 0, `logistic` at 0 and 1, and the
 /// ends that follow them through the rules of `range_arm`. `classify_range` reads `region` and
@@ -2165,7 +2167,7 @@ impl Bounds {
 /// `if`, the comparisons, the logical operators and the custom slots, whose body may hold one of
 /// them. `require`, `constrain` and `between` return their argument or NaN, so they are not on
 /// the list. The list is not every operator that takes one value on a set of inputs of positive
-/// measure: `atan2(0, x)` and `mod(1, x)` do, and are not on it.
+/// measure: `mod(1, x)` does, and is not on it.
 fn takes_a_value_on_a_region(op: Op) -> bool {
     use Op::*;
     matches!(
@@ -2339,6 +2341,13 @@ fn input_reads(n: &Node, free: bool, shared: &mut bool) -> u64 {
     }
 }
 
+/// Whether the operand `n` with range `r` reads no input and may take a value for which its
+/// operator is constant on a set of inputs: its range is not one value, or the one value satisfies
+/// `degenerate`. Under `free` a `Const` has the whole real line as its range.
+fn degenerate_operand(n: &Node, free: bool, r: OutputRange, degenerate: impl Fn(f64) -> bool) -> bool {
+    input_reads(n, free, &mut false) == 0 && (r.lo != r.hi || degenerate(r.lo))
+}
+
 /// Whether an operator of `n` has two operands that read a common input.
 fn has_shared_input(n: &Node, free: bool) -> bool {
     let mut shared = false;
@@ -2464,7 +2473,11 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
         }
         // The f64 `PI` lies below pi.
         Atan2 => {
-            let region = k(0).region || k(1).region;
+            let (a, b) = (k(0), k(1));
+            let region = a.region
+                || b.region
+                || degenerate_operand(&n.kids[0], free, a.range, |v| v == 0.0 || !v.is_finite())
+                || degenerate_operand(&n.kids[1], free, b.range, |v| v == 0.0 || !v.is_finite());
             Bounds {
                 region,
                 ..Bounds::plain(OutputRange {
@@ -2521,6 +2534,16 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             let a = k(0);
             let at = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
             Bounds { region: true, ..Bounds::plain(OutputRange { lo: at(a.range.lo), hi: at(a.range.hi) }) }
+        }
+        // `eval` takes `a.powf(b)`. A constant base of 0, 1 or a non-finite value, or a constant
+        // exponent of 0 or a non-finite value, makes the power constant on a set of inputs.
+        Pow => {
+            let (a, b) = (k(0), k(1));
+            let region = a.region
+                || b.region
+                || degenerate_operand(&n.kids[0], free, a.range, |v| v == 0.0 || v == 1.0 || !v.is_finite())
+                || degenerate_operand(&n.kids[1], free, b.range, |v| v == 0.0 || !v.is_finite());
+            Bounds { region, ..Bounds::plain(ANY_RANGE) }
         }
         Add => {
             let (a, b) = (k(0), k(1));
@@ -5307,6 +5330,111 @@ mod tests {
         assert!(broken == 0, "{broken} of {seen} long claims have a value on the threshold: {bad:#?}");
         assert!(seen_region >= 100, "only {seen_region} long claims over a tree with a region operator");
         assert!(seen_shared_only >= 100, "only {seen_shared_only} long claims over a shared-input add or sub alone");
+    }
+
+    /// Rows for the constant-operand tests: no row has an input at 0 or at a value that a tree of
+    /// the tests maps to the threshold by rounding.
+    fn constant_operand_rows() -> Vec<[f64; 2]> {
+        let mut rows = Vec::new();
+        for a in [-2.2, -1.31, -0.37, 0.37, 1.31, 2.2] {
+            for b in [-2.2, -1.31, -0.37, 0.37, 1.31, 2.2] {
+                rows.push([a, b]);
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn fixed_position_degenerate_constant_operand_is_not_fixed() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = constant_operand_rows();
+        let trees: Vec<Node> = vec![
+            un(Abs, bin(Atan2, c(0.0), x())),
+            un(Abs, bin(Sub, bin(Pow, x(), c(0.0)), c(1.0))),
+            un(Abs, bin(Atan2, bin(Sub, x(), x()), y())),
+            un(Abs, bin(Sub, bin(Pow, c(1.0), x()), c(1.0))),
+        ];
+        let mut bad: Vec<String> = Vec::new();
+        for tree in &trees {
+            let text = to_string_exact(tree, &names);
+            let hits = rows.iter().filter(|r| eval(tree, *r) == 0.0).count();
+            if hits == 0 {
+                bad.push(format!("{text}: no sampled row has the value 0"));
+            }
+            for (entry, got) in [
+                ("fixed_position", fixed_position(tree, 0.0)),
+                ("fixed_position_for_any_constants", fixed_position_for_any_constants(tree, 0.0)),
+            ] {
+                if got.is_some() {
+                    bad.push(format!("{text}: {entry} is {got:?}, want None"));
+                }
+            }
+        }
+        let free: Vec<Node> = vec![
+            un(Abs, bin(Atan2, c(0.7), x())),
+            un(Abs, bin(Atan2, x(), c(0.7))),
+            un(Abs, bin(Sub, bin(Pow, x(), c(0.7)), c(1.0))),
+            un(Abs, bin(Sub, bin(Pow, c(0.7), x()), c(1.0))),
+        ];
+        for tree in &free {
+            let got = fixed_position_for_any_constants(tree, 0.0);
+            if got.is_some() {
+                bad.push(format!("{}: free constant, fixed_position_for_any_constants is {got:?}", to_string_exact(tree, &names)));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn fixed_position_atan2_with_a_zero_second_operand_gives_no_answer_though_it_is_long() {
+        use Op::*;
+        let tree = un(Abs, bin(Atan2, input(0), constant(0.0)));
+        for r in constant_operand_rows() {
+            assert_eq!(eval(&tree, &r), std::f64::consts::FRAC_PI_2);
+        }
+        assert_eq!(fixed_position(&tree, 0.0), None);
+    }
+
+    #[test]
+    fn fixed_position_constant_operand_controls_stay_fixed() {
+        use Op::*;
+        let (x, y) = (|| input(0), || input(1));
+        let c = constant;
+        let both: Vec<Node> = vec![
+            un(Abs, x()),
+            un(Square, x()),
+            un(Abs, un(Exp, x())),
+            un(Abs, bin(Atan2, x(), y())),
+        ];
+        let literal_operand: Vec<Node> = vec![
+            un(Abs, bin(Atan2, c(0.5), x())),
+            un(Abs, bin(Atan2, x(), c(0.5))),
+            un(Abs, bin(Pow, x(), c(2.0))),
+            un(Abs, bin(Pow, c(2.0), x())),
+        ];
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = constant_operand_rows();
+        let mut bad: Vec<String> = Vec::new();
+        for tree in both.iter().chain(&literal_operand) {
+            let text = to_string_exact(tree, &names);
+            if rows.iter().any(|r| eval(tree, r) <= 0.0) {
+                bad.push(format!("{text}: a sampled row is at or below 0"));
+            }
+            if fixed_position(tree, 0.0) != Some(true) {
+                bad.push(format!("{text}: fixed_position is {:?}", fixed_position(tree, 0.0)));
+            }
+        }
+        for tree in &both {
+            let got = fixed_position_for_any_constants(tree, 0.0);
+            if got != Some(true) {
+                bad.push(format!("{}: fixed_position_for_any_constants is {got:?}", to_string_exact(tree, &names)));
+            }
+        }
+        assert_eq!(fixed_position(&c(0.0), 0.0), Some(false));
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

@@ -4617,6 +4617,15 @@ mod fixed_position_tests {
     }
 
     #[test]
+    fn fixed_position_json_is_null_for_a_degenerate_constant_operand() {
+        let spec = TradingSpec::default();
+        assert_eq!(spec.threshold, 0.0);
+        let atan2 = node(Op::Atan2, vec![crate::expr::constant(0.0), input(0)]);
+        let tree = node(Op::Abs, vec![atan2]);
+        assert_eq!(fixed_position_json(fixed_position(&tree, &spec)), "null");
+    }
+
+    #[test]
     fn fixed_position_json_is_flat_for_a_cancelled_difference_and_null_for_a_shared_input_touch() {
         let spec = TradingSpec::default();
         let x = || input(0);
