@@ -2136,8 +2136,10 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 /// [`takes_a_value_on_a_region`], or an `exp` with a finite argument end above 700 (under `free`
 /// also an infinite one when the argument holds a free parameter), or an `atan2` or `pow` with a
 /// constant operand that is, or under `free` may be, a value that makes it constant on a region,
-/// or a `div`, `mod` or `between` with such a first operand (see `degenerate_operand`), is among the
-/// operators the value is computed from. `lo_open`, `hi_open`: the end is a limit of the real
+/// or a `div`, `mod` or `between` with such a first operand (see `degenerate_operand`), or, under
+/// `free`, a subtree that reads no input, holds a free parameter and has a lower end that is a
+/// value of the function (see `free_touch`), is among the operators the value is computed from.
+/// `lo_open`, `hi_open`: the end is a limit of the real
 /// function and not a value of it: an infinite end, `gauss` at 0, `logistic` at 0 and 1, and the
 /// ends that follow them through the rules of `range_arm`. `classify_range` reads `region` and
 /// `lo_open`.
@@ -2360,7 +2362,18 @@ fn range_with(n: &Node, free: bool) -> Bounds {
     let mut b = range_arm(n, free);
     b.lo_open |= b.range.lo.is_infinite();
     b.hi_open |= b.range.hi.is_infinite();
+    b.region |= free_touch(n, free, &b);
     b
+}
+
+/// Whether, under `free`, the subtree `n` reads no input, holds a free parameter and has a lower end
+/// that is a value of the function and not a limit. Where that end is the threshold, a value of the
+/// constants may give the threshold on every row (`sqrt(c)` at c = 0, `cosh(c)` at c = 0).
+fn free_touch(n: &Node, free: bool, b: &Bounds) -> bool {
+    free
+        && !b.lo_open
+        && has_free_parameter(n)
+        && input_reads(n, free, &mut false) == 0
 }
 
 fn range_arm(n: &Node, free: bool) -> Bounds {
@@ -5572,6 +5585,74 @@ mod tests {
             assert!(eval(&tree, &r) > 0.0);
         }
         assert_eq!(fixed_position(&tree, 0.0), None);
+    }
+
+    #[test]
+    fn fixed_position_free_constant_touch_gives_no_answer_for_any_constants() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = constant_operand_rows();
+        let pi = std::f64::consts::PI;
+        // (tree written with the constant that puts it on the threshold, threshold)
+        let table: Vec<(Node, f64)> = vec![
+            (un(Sqrt, c(0.0)), 0.0),
+            (un(Cosh, c(0.0)), 1.0),
+            (un(Square, c(0.0)), 0.0),
+            (un(Abs, c(0.0)), 0.0),
+            (un(Acosh, c(1.0)), 0.0),
+            (un(Cos, c(pi)), -1.0),
+            (un(Sin, c(-pi / 2.0)), -1.0),
+            (bin(Mul, un(Abs, x()), un(Square, c(0.0))), 0.0),
+        ];
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, threshold) in &table {
+            let text = to_string_exact(tree, &names);
+            if rows.iter().any(|r| eval(tree, r) != *threshold) {
+                bad.push(format!("{text}: a sampled row is not {threshold}"));
+            }
+            let got = fixed_position(tree, *threshold);
+            if got != Some(false) {
+                bad.push(format!("{text}: fixed_position is {got:?}, want Some(false)"));
+            }
+            let got = fixed_position_for_any_constants(tree, *threshold);
+            if got.is_some() {
+                bad.push(format!("{text}: fixed_position_for_any_constants is {got:?}, want None"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn fixed_position_free_constant_touch_controls_stay_fixed() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = constant_operand_rows();
+        // (tree, threshold, `fixed_position_for_any_constants`)
+        let table: Vec<(Node, f64, Option<bool>)> = vec![
+            (un(Cosh, c(0.7)), 0.0, Some(true)),
+            (un(Abs, bin(Add, c(0.7), x())), -1.0, Some(true)),
+            (un(Cosh, c(0.7)), 0.5, Some(true)),
+            (un(Square, bin(Add, x(), c(0.7))), 0.0, Some(true)),
+            (un(Abs, x()), 0.0, Some(true)),
+            (un(Exp, c(0.7)), 0.0, Some(true)),
+            (un(Gauss, c(0.7)), 0.0, Some(true)),
+            (bin(Add, un(Abs, x()), meta(Complexity, x())), 1.0, Some(true)),
+            (un(Sqrt, c(0.7)), 1.0, None),
+        ];
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, threshold, want) in &table {
+            let text = to_string_exact(tree, &names);
+            let got = fixed_position_for_any_constants(tree, *threshold);
+            if got != *want {
+                bad.push(format!("{text} at {threshold}: fixed_position_for_any_constants is {got:?}, want {want:?}"));
+            }
+            if *want == Some(true) && rows.iter().any(|r| eval(tree, r) <= *threshold) {
+                bad.push(format!("{text} at {threshold}: a sampled row is at or below the threshold"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]
