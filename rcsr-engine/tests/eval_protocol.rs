@@ -497,6 +497,34 @@ fn synchronised_book(groups: usize, periods: usize, seed: u32) -> rcsr::wf_proto
     }
 }
 
+/// `groups` symbols over `periods` periods, one long/flat path drawn per period with
+/// probability 0.5 and shared by every symbol, independent returns, no cost.
+fn iid_book(groups: usize, periods: usize, seed: u32) -> rcsr::wf_protocol::NullBook {
+    let mut rng = Mt::new(seed);
+    let path: Vec<f64> = (0..periods).map(|_| if rng.next_f64() < 0.5 { 1.0 } else { 0.0 }).collect();
+    let mut positions = Vec::new();
+    let mut returns = Vec::new();
+    let mut ids = Vec::new();
+    let mut period = Vec::new();
+    for g in 0..groups {
+        for t in 0..periods {
+            positions.push(path[t]);
+            returns.push(0.01 * normal(&mut rng));
+            ids.push(g as u64 + 1);
+            period.push(t as u32);
+        }
+    }
+    rcsr::wf_protocol::NullBook {
+        positions,
+        returns,
+        groups: ids,
+        period,
+        period_count: vec![groups as u32; periods],
+        period_cost: vec![0.0; periods],
+        side: 0.0,
+    }
+}
+
 fn period_means(book: &rcsr::wf_protocol::NullBook, positions: &[f64]) -> Vec<f64> {
     let net = rcsr::baselines::net_rows(positions, &book.returns, &book.groups, book.side);
     let mut bins = vec![0.0f64; book.period_count.len()];
@@ -687,6 +715,13 @@ fn bits4(r: &rcsr::wf_protocol::NullRow) -> [u64; 4] {
 }
 
 /// One window of 39 periods with block 5 has lo = 5 and 30 distinct shifts.
+///
+/// `BLOCK_PERM_B30` pins the RNG consumption and the pooled arithmetic of the block
+/// permutation null. It does not guard the block fill: the long path of this book is
+/// exactly destination block 0, the draws that depend on the fill of the short block
+/// lie below the observed mean, and the p-values and 0.95 quantiles read the upper
+/// tail only. `block_permutation_null_of_a_held_book_equals_the_observed_value` and
+/// `block_permutation_null_is_pinned_on_an_iid_book_b30` guard the fill.
 #[test]
 fn matched_null_enumerates_all_shifts_when_few() {
     let book = synchronised_book(3, 39, 21);
@@ -728,6 +763,7 @@ fn matched_null_p_never_below_exact_floor() {
 }
 
 /// D = 30 > B = 20: the sampling branch keeps its pre-change output.
+/// `BLOCK_PERM_B20` has the same blind spot to the block fill as `BLOCK_PERM_B30`.
 #[test]
 fn matched_null_sampling_branch_is_pinned() {
     let book = synchronised_book(3, 39, 21);
@@ -736,6 +772,44 @@ fn matched_null_sampling_branch_is_pinned() {
     assert_eq!(bits4(&n.matched_exposure_random), SAMPLING_PIN);
     assert_eq!(bits4(&n.block_permutation), BLOCK_PERM_B20);
 }
+
+/// A permutation of the periods leaves the pooled mean and Sharpe of a book with every
+/// period held unchanged, so the null quantiles equal the observed values.
+fn assert_held_book_null_equals_observed(periods: usize) {
+    let mut book = iid_book(3, periods, 1);
+    book.positions.iter_mut().for_each(|p| *p = 1.0);
+    let n = nulls_of(&book, 1000, 5);
+    let r = &n.block_permutation;
+    assert!((r.null_mean_q95 - n.observed_mean).abs() < 1e-12, "periods {periods}: {} vs {}", r.null_mean_q95, n.observed_mean);
+    assert!((r.null_sharpe_q95 - n.observed_sharpe).abs() < 1e-9, "periods {periods}: {} vs {}", r.null_sharpe_q95, n.observed_sharpe);
+}
+
+/// 39 periods with block 5 leave a short block of 4 periods.
+#[test]
+fn block_permutation_null_of_a_held_book_equals_the_observed_value() {
+    assert_held_book_null_equals_observed(39);
+}
+
+/// 40 periods divide by the block length: the control, equal under the old and new fill.
+#[test]
+fn block_permutation_null_of_a_held_divisible_book_equals_the_observed_value() {
+    assert_held_book_null_equals_observed(40);
+}
+
+/// Known answers of the block permutation null on `iid_book(3, 39, 1)`, block 5, where
+/// the old fill changes both p-values and both 0.95 quantiles.
+#[test]
+fn block_permutation_null_is_pinned_on_an_iid_book_b30() {
+    assert_eq!(bits4(&nulls_of(&iid_book(3, 39, 1), 30, 5).block_permutation), IID_BLOCK_PERM_B30);
+}
+
+#[test]
+fn block_permutation_null_is_pinned_on_an_iid_book_b1000() {
+    assert_eq!(bits4(&nulls_of(&iid_book(3, 39, 1), 1000, 5).block_permutation), IID_BLOCK_PERM_B1000);
+}
+
+const IID_BLOCK_PERM_B30: [u64; 4] = [4602388264357977848, 4601807154728639719, 4565471449812200248, 4600749176430260889];
+const IID_BLOCK_PERM_B1000: [u64; 4] = [4602345885733660482, 4601230108803003256, 4564540333041303826, 4599686786343419170];
 
 const BLOCK_PERM_B30: [u64; 4] = [4602388264357977848, 4602388264357977848, 4548745437637662912, 4585961248428280373];
 const BLOCK_PERM_B20: [u64; 4] = [4602249904922421150, 4602249904922421150, 4530201858545230306, 4568205707870370421];
