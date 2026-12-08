@@ -2382,9 +2382,14 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             let a = k(0);
             Bounds { range: OutputRange { lo: 0.0, hi: 1.0 }, region: a.region, lo_open: true, hi_open: true }
         }
+        // `eval` gives exactly -1 or 1 for a large argument. A finite argument end there sets
+        // `region`; an infinite end does not.
         Tanh => {
             let a = k(0);
-            a.with_range(range_of(a.range.lo.tanh(), a.range.hi.tanh()))
+            let r = a.range;
+            let cut = r.lo != r.hi
+                && ((r.hi.is_finite() && r.hi.tanh() == 1.0) || (r.lo.is_finite() && r.lo.tanh() == -1.0));
+            Bounds { region: a.region || cut, ..a.with_range(range_of(r.lo.tanh(), r.hi.tanh())) }
         }
         Abs => {
             let a = k(0);
@@ -2474,12 +2479,14 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             a.closed(if r.hi < 0.0 { ANY_RANGE } else { range_of(r.lo.max(0.0).sqrt(), r.hi.sqrt()) })
         }
         // `erf` keeps the sign of its argument and stays at -1 and 1 once it reaches them, so an
-        // end at -1, 0 or 1 holds every value on its side.
+        // end at -1, 0 or 1 holds every value on its side. A finite argument end where `eval`
+        // gives exactly -1 or 1 sets `region`; an infinite end does not.
         Erf => {
             let a = k(0);
             let r = a.range;
             let at = |v: f64| if v == f64::INFINITY { 1.0 } else if v == f64::NEG_INFINITY { -1.0 } else { erf(v) };
-            a.with_range(if r.lo == r.hi {
+            let cut = r.lo != r.hi && ((r.hi.is_finite() && at(r.hi) == 1.0) || (r.lo.is_finite() && at(r.lo) == -1.0));
+            Bounds { region: a.region || cut, ..a }.with_range(if r.lo == r.hi {
                 range_of(at(r.lo), at(r.lo))
             } else {
                 let keep = [-1.0, 0.0, 1.0];
@@ -2487,12 +2494,15 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             })
         }
         // `erfc` lies in [0, 1] at arguments from 0 up, is 1 on one interval around 0 and stays at
-        // 0 and 2 once it reaches them, so an end at 0, 1 or 2 holds every value on its side.
+        // 0 and 2 once it reaches them, so an end at 0, 1 or 2 holds every value on its side. A
+        // finite argument end where `eval` gives exactly 0 or 2 sets `region`; an infinite end
+        // does not.
         Erfc => {
             let a = k(0);
             let r = a.range;
             let at = |v: f64| if v == f64::INFINITY { 0.0 } else if v == f64::NEG_INFINITY { 2.0 } else { erfc(v) };
-            a.closed(if r.lo == r.hi {
+            let cut = r.lo != r.hi && ((r.hi.is_finite() && at(r.hi) == 0.0) || (r.lo.is_finite() && at(r.lo) == 2.0));
+            Bounds { region: a.region || cut, ..a }.closed(if r.lo == r.hi {
                 range_of(at(r.lo), at(r.lo))
             } else {
                 let keep = [0.0, 1.0, 2.0];
@@ -4782,6 +4792,77 @@ mod tests {
         assert!(at(&trees[0].1, -27.631).is_finite());
     }
 
+    /// #1662: an `erf`, `erfc` or `tanh` whose finite argument end is past the point where `eval`
+    /// gives the limit exactly has `region` set, so `fixed_position` gives no answer where the tree
+    /// takes the threshold on part of the inputs. Each row is checked against `eval` on
+    /// x = -4.000 to 4.000 in steps of 0.001: the `None` rows have inputs on the threshold, the
+    /// controls are above it on all 8001. The last rows put the saturated end at the lower end of
+    /// the argument range, through a negated argument.
+    #[test]
+    fn fixed_position_long_claim_over_a_finite_saturating_argument_has_no_threshold_value() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        let sine = |v: f64| bin(Add, c(v), un(Sin, x()));
+        let negated = |v: f64| un(Neg, sine(v));
+        let one_minus = |op: Op, a: Node| bin(Sub, c(1.0), un(op, a));
+        let one_plus = |op: Op, a: Node| bin(Add, c(1.0), un(op, a));
+        let mut rows: Vec<(String, Node, f64, bool)> = Vec::new();
+        for v in [5.0, 5.5, 5.9, 6.0] {
+            rows.push((format!("1 - erf({v} + sin(x))"), one_minus(Erf, sine(v)), 0.0, false));
+        }
+        for v in [19.0, 19.5] {
+            rows.push((format!("1 - tanh({v} + sin(x))"), one_minus(Tanh, sine(v)), 0.0, false));
+        }
+        for v in [26.5, 27.0] {
+            rows.push((format!("erfc({v} + sin(x))"), un(Erfc, sine(v)), 0.0, false));
+        }
+        rows.push(("2 - erf(5.5 + sin(x)) at 1".into(), bin(Sub, c(2.0), un(Erf, sine(5.5))), 1.0, false));
+        for v in [5.5, 6.0] {
+            rows.push((format!("1 + erf(-({v} + sin(x)))"), one_plus(Erf, negated(v)), 0.0, false));
+        }
+        rows.push(("1 + tanh(-(19.5 + sin(x)))".into(), one_plus(Tanh, negated(19.5)), 0.0, false));
+        rows.push(("2 - erfc(-(5.5 + sin(x)))".into(), bin(Sub, c(2.0), un(Erfc, negated(5.5))), 0.0, false));
+        rows.push(("1 - tanh(15.0 + sin(x))".into(), one_minus(Tanh, sine(15.0)), 0.0, true));
+        rows.push(("erfc(26.0 + sin(x))".into(), un(Erfc, sine(26.0)), 0.0, true));
+        rows.push(("2 - erf(5.5 + sin(x))".into(), bin(Sub, c(2.0), un(Erf, sine(5.5))), 0.0, true));
+        let mut bad: Vec<String> = Vec::new();
+        for (name, tree, threshold, control) in &rows {
+            let (mut above, mut equal) = (0usize, 0usize);
+            for i in -4000..=4000 {
+                let v = eval(tree, &[i as f64 / 1000.0]);
+                above += (v > *threshold) as usize;
+                equal += (v == *threshold) as usize;
+            }
+            let claim = fixed_position(tree, *threshold);
+            if *control {
+                if claim != Some(true) || above != 8001 {
+                    bad.push(format!("{name}: control, claim {claim:?}, above {above} of 8001"));
+                }
+            } else if claim.is_some() || equal == 0 {
+                bad.push(format!("{name}: claim {claim:?}, {equal} inputs on the threshold"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// #1662: an infinite argument end stays a limit of the real function, as for `gauss(x)`, so
+    /// `fixed_position` at threshold 0 is long for `1 - erf(1000 * x)`, `erfc(1000 * x)` and
+    /// `1 - tanh(1000 * x)`. `eval` of each is exactly 0 at x = 0.05, where the argument is 50.
+    #[test]
+    fn fixed_position_infinite_saturating_argument_keeps_the_open_end_convention() {
+        use Op::*;
+        let scaled = || bin(Mul, constant(1000.0), input(0));
+        let rows = [
+            ("1 - erf(1000 * x)", bin(Sub, constant(1.0), un(Erf, scaled()))),
+            ("erfc(1000 * x)", un(Erfc, scaled())),
+            ("1 - tanh(1000 * x)", bin(Sub, constant(1.0), un(Tanh, scaled()))),
+        ];
+        for (name, tree) in &rows {
+            assert_eq!(fixed_position(tree, 0.0), Some(true), "{name} at threshold 0");
+            assert_eq!(eval(tree, &[0.05]), 0.0, "{name} at x = 0.05");
+        }
+    }
+
     /// #1657: `gauss(g) / exp(c + logistic(x))` with a free `c`, where `g` is the input `y` or
     /// the input `x`. A `Some` from `fixed_position_for_any_constants` has to hold for every
     /// value of `c`, so the answer is `None` at thresholds 0 and 1e-30. The filled-in
@@ -5182,8 +5263,8 @@ mod tests {
     fn fixed_position_long_claim_has_no_threshold_value_on_sampled_trees_with_a_region_operator_or_a_shared_input_add_or_sub()
     {
         use Op::*;
-        // `erf` is not sampled: its f64 value is exactly 1 or -1 for a large argument, so a nested tree can sit
-        // on the threshold there (float rounding, #849).
+        // `erf` is not sampled: a long claim through an open argument end can still take the threshold value in
+        // f64, because `erf` is exactly 1 or -1 for a large argument (#1662).
         let ops = [
             Add, Sub, Mul, Neg, Abs, Square, Tanh, Sqrt, Step, Sign, Floor, Ceil, Round, Min, Max, Greater, Less,
         ];
