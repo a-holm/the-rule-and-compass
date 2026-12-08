@@ -5,7 +5,7 @@
 #   h1-mini.sh run  <rcsr> <dir> <seed> <chunks> <out>    one arm; <chunks> is 1 (one process) or 3 (up to three processes, see below)
 # Chunked arm: the first two processes run with --time-budget $CHUNK_SECONDS --interim-chunk and stop on the clock, as a pilot unit does;
 # the last resumes and runs to --generations. The generation each chunk stopped at goes to <out>/chunks.txt.
-# Environment: H1_MINI_BACKEND gpu (default) or cpu. A gpu arm holds the device: start it through the test lock with an outer timeout.
+# Environment: H1_MINI_BACKEND gpu (default) or cpu; H1_MINI_CPU_REFIT=1 with cpu runs the finalist refit on the CPU (absolute metric, reweighted-final). A gpu arm holds the device: start it through the test lock with an outer timeout.
 # Writes under <dir> (prep) and <out> (run): unit.ckpt, run.json, dev.ndjson, chunk<k>.log, chunks.txt. Prints only status lines.
 set -euo pipefail
 
@@ -41,6 +41,8 @@ run() {
   [ -s "$dir/feat.rcsb" ] || die "no store in $dir: run prep first"
   case $chunks in 1) max=1 ;; 3) max=3 ;; *) die "chunks is 1 or 3" ;; esac
   local dev=(--cpu); [ "$backend" = gpu ] && dev=(--gpu --fit-strategy gpu --fit-max-iters 12 --gpu-memory 6GiB --pipeline-depth 0)
+  # H1_MINI_CPU_REFIT=1 (cpu backend): the reweighted absolute fit runs the exact finalist refit (refit_exact) on the CPU
+  local metric=(--metric squared); [ "$backend" = cpu ] && [ "${H1_MINI_CPU_REFIT:-0}" = 1 ] && metric=(--metric absolute --fit-irls reweighted-final)
   mkdir -p "$out"; rm -f "$out"/unit.ckpt* "$out"/run.json "$out"/dev.ndjson "$out"/chunk* "$out"/chunks.txt
   for k in $(seq "$max"); do
     local res=() budget=()
@@ -49,7 +51,7 @@ run() {
     set +e
     "$bin" --data "$dir/feat.rcsb" --target lbl_h1_y --target-spec "$dir/feat.targets.json" --vars "$VARS" \
       --time ts --group-by symbol --split temporal --validation-frac 0.2 --test-frac 0.2 \
-      --metric squared --objective sharpe --cost-bps 10 --fill drop --require-clean-inputs --calibration anchors --max-memory 16GiB \
+      "${metric[@]}" --objective sharpe --cost-bps 10 --fill drop --require-clean-inputs --calibration anchors --max-memory 16GiB \
       --ops "$OPS" --max-complexity 12 --pop 32 --islands 4 --explore-islands 1 --migration-policy ring-tournament \
       --qd-policy --qd-descriptor book --adaptive-mix --patience 0 --fit-accept fitness --fit-thresholds --fit-iters 3 --fit-rows "$FIT_ROWS" \
       --fitness pnl --pnl-blocks 8 --pnl-block-lambda 1 --position long_only --threshold 1e-30 \

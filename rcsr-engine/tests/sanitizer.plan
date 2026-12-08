@@ -87,7 +87,7 @@ target_golden          *  no-cuda-app-only  its tests are ignored (measurement o
 test_attributes        *  no-cuda  CPU-only tests; no CUDA call
 test_hygiene           *  no-cuda  CPU-only tests; no CUDA call
 threshold_fit_golden   *  no-cuda  CPU-only tests; no CUDA call
-time_parsing           *  no-cuda  CPU-only tests; no CUDA call
+time_parsing           *  no-cuda-app-only  every rcsr child runs with RCSR_GPU=0 (tests/common/rcsr.rs), so no CUDA call in the test process or its children; memcheck with --target-processes application-only does not trace the children
 trading                *  no-cuda  CPU-only tests; no CUDA call
 ts_hazards             *  no-cuda  CPU-only tests; no CUDA call
 no_banned_words        *  skip  a file scan (leak-scan.sh: bash, git, grep) with no CUDA call in the test process or its children (no /dev/nvidia open under strace -f); under memcheck the scan alone used most of the hold budget; the test runs in the CPU lint set

@@ -15,6 +15,8 @@ Files:
 
 `<chunks>` 1 runs 30 generations in one process. `<chunks>` 3 runs up to three processes as a pilot unit does: the first two with `--time-budget 10 --interim-chunk`, the last resumes and runs to generation 30. The generation each chunk stopped at goes to `<out>/chunks.txt`. The chunk boundaries depend on the clock; the hashes must not.
 
+`H1_MINI_BACKEND=cpu` with `H1_MINI_CPU_REFIT=1` runs the same fixture with `--metric absolute --fit-irls reweighted-final`, so the exact finalist refit (`refit_exact`) runs on the CPU without a device. The flags differ from the device arm, so hashes of this variant are compared only with other arms of the same variant. The run has no device ledger: `fit_refit_busy_min_s` and `fit_refit_busy_max_s` are `null` in its dev log.
+
 ## The hash set H
 
 `hash.sh <out>` prints nine lines `<name> <sha256>`. It reads `grep`, `jq` and `sha256sum` only and prints no run value.

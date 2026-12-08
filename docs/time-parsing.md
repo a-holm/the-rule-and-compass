@@ -15,6 +15,10 @@ lag series. It is parsed strictly; nothing is guessed silently.
 | `2024-01-02` | date-only; policy required (see below) |
 | `2024/01/02` | same as `2024-01-02`, and reported as a slash format |
 
+The year has exactly four digits. Month, day, hour and minute have one or two
+digits. Seconds are digits with an optional fraction. A date or clock field never
+carries a sign or an exponent; only the UTC offset has a sign.
+
 Calendar dates are validated (month lengths and leap years). Seconds may carry
 a fraction (`09:30:00.250`); leap second `60` is accepted.
 
@@ -77,6 +81,8 @@ Every conversion and assumption appears in the split notes and the JSON, e.g.
 - a date-only column without a policy;
 - a numeric column with an ambiguous or mixed unit;
 - mixed formats, mixed offset conventions without `--tz`;
+- a year that is not four digits (`24-01-02`, `01/02/2024`, `+2024-01-02`);
+- a field with a sign or an exponent (`2024-+1-02`, `10:00:5e0`);
 - an impossible date or clock (2024-02-30, 25:00).
 
 See also [`data-preparation.md`](data-preparation.md) for the split-side

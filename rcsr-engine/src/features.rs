@@ -1094,4 +1094,147 @@ mod tests {
             assert_eq!(moved[i].to_bits(), out[i].to_bits(), "row {i} reads row 9");
         }
     }
+
+    /// A line-by-line transliteration of the device function
+    /// `tail_wilder_legacy` in `src/cuda/tail.cu` (one segment, `start = 0`),
+    /// followed by the NaN mask of `k_tail_atr`. It computes the gap mask in
+    /// the loop from the time steps, as the kernel does.
+    fn tail_wilder_legacy_model(x: &[f64], t: &[i64], step: i64, period: usize, forward: bool) -> Vec<f64> {
+        let n = x.len();
+        let mut out = vec![f64::NAN; n];
+        if n < period {
+            return out;
+        }
+        let masked = |p: usize| {
+            let lo = p.saturating_sub(period);
+            (lo + 1..=p).any(|j| t[j] - t[j - 1] != step)
+        };
+        let mut first = 0usize;
+        while first + period <= n && !x[first..first + period].iter().all(|v| v.is_finite()) {
+            first += 1;
+        }
+        if first + period > n {
+            return out;
+        }
+        let mut seed = 0.0;
+        for j in 0..period {
+            seed += x[first + j];
+        }
+        let mut prev = seed / period as f64;
+        out[first + period - 1] = prev;
+        let mut live = true;
+        for p in first + period..n {
+            if masked(p) || !x[p].is_finite() {
+                live = forward;
+                if forward && p + period <= n && x[p..p + period].iter().all(|v| v.is_finite()) {
+                    let mut s = 0.0;
+                    for j in 0..period {
+                        s += x[p + j];
+                    }
+                    prev = s / period as f64;
+                    out[p + period - 1] = prev;
+                }
+                continue;
+            }
+            if live {
+                prev = (prev * (period as f64 - 1.0) + x[p]) / period as f64;
+                out[p] = prev;
+                continue;
+            }
+            if x[p + 1 - period..=p].iter().all(|v| v.is_finite()) {
+                let mut s = 0.0;
+                for j in p + 1 - period..=p {
+                    s += x[j];
+                }
+                prev = s / period as f64;
+                out[p] = prev;
+                live = true;
+            }
+        }
+        for p in 0..n {
+            if masked(p) {
+                out[p] = f64::NAN;
+            }
+        }
+        out
+    }
+
+    /// Pins the values `tail_wilder_legacy` must produce on the device. Period
+    /// 2, gap between rows 5 and 6, so rows 6 and 7 are masked. Row 9 is 18.5
+    /// (restart from rows 7 and 8); the forward seed gave 18.75.
+    #[test]
+    fn tail_wilder_legacy_values_are_pinned() {
+        let x: Vec<f64> = (1..=12).map(|v| 2.0 * v as f64).collect();
+        let mut t: Vec<i64> = (0..12).map(|i| i * 60).collect();
+        for v in &mut t[6..] {
+            *v += 120;
+        }
+        let nan = f64::NAN;
+        let want = [nan, 3.0, 4.5, 6.25, 8.125, 10.0625, nan, nan, 17.0, 18.5, 20.25, 22.125];
+        let got = tail_wilder_legacy_model(&x, &t, 60, 2, false);
+        for i in 0..12 {
+            assert_eq!(got[i].to_bits(), want[i].to_bits(), "row {i}: {} vs {}", got[i], want[i]);
+        }
+        let forward = tail_wilder_legacy_model(&x, &t, 60, 2, true);
+        assert_eq!(forward[8], 17.5, "the forward seed reads row 9");
+        assert_eq!(forward[9], 18.75, "the forward seed reads row 9");
+
+        let mut moved = x.clone();
+        moved[10] = 1000.0;
+        moved[11] = -1000.0;
+        let again = tail_wilder_legacy_model(&moved, &t, 60, 2, false);
+        for i in 0..=9 {
+            assert_eq!(again[i].to_bits(), want[i].to_bits(), "row {i} reads a later bar");
+        }
+    }
+
+    /// A gap within the last `period` rows leaves no seed: the row stays NaN.
+    #[test]
+    fn tail_wilder_legacy_gap_at_the_end_stays_nan() {
+        let x: Vec<f64> = (1..=8).map(|v| v as f64).collect();
+        let mut t: Vec<i64> = (0..8).map(|i| i * 60).collect();
+        t[7] += 120;
+        let got = tail_wilder_legacy_model(&x, &t, 60, 3, false);
+        assert!(got[..2].iter().all(|v| v.is_nan()));
+        assert!(got[2..7].iter().all(|v| v.is_finite()));
+        assert!(got[7].is_nan());
+    }
+
+    /// The kernel model and `wilder` plus the `atr14` mask give the same bits on
+    /// seeded series with gaps, non-finite values and leading NaN runs. The
+    /// forward model differs on many rows, so the comparison can fail.
+    #[test]
+    fn tail_wilder_legacy_model_equals_wilder_bit_for_bit() {
+        let mut mt = crate::rng::Mt::new(1551);
+        let mut compared = 0usize;
+        let mut forward_differs = 0usize;
+        for case in 0..300 {
+            let gaps = mt.usize_below(4);
+            let (mut x, times) = wilder_case(&mut mt, gaps, 0.04);
+            let lead = mt.usize_below(3);
+            for v in x.iter_mut().take(lead) {
+                *v = f64::NAN;
+            }
+            for p in [2usize, 3, 14] {
+                let gap = window_gap_mask(&times, Timeframe::M1, p + 1);
+                let mut want = wilder(&x, p, &gap);
+                for i in 0..x.len() {
+                    if gap[i] {
+                        want[i] = f64::NAN;
+                    }
+                }
+                let got = tail_wilder_legacy_model(&x, &times, 60, p, false);
+                let old = tail_wilder_legacy_model(&x, &times, 60, p, true);
+                for i in 0..x.len() {
+                    assert_eq!(got[i].to_bits(), want[i].to_bits(), "case {case} period {p} row {i}");
+                    compared += 1;
+                    if old[i].to_bits() != got[i].to_bits() {
+                        forward_differs += 1;
+                    }
+                }
+            }
+        }
+        assert!(compared > 20_000, "compared only {compared} values");
+        assert!(forward_differs > 100, "the forward seed differed on only {forward_differs} rows");
+    }
 }
