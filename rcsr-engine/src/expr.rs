@@ -2133,7 +2133,8 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 }
 
 /// #1641: an [`OutputRange`] with three facts. `region`: an operator of
-/// [`takes_a_value_on_a_region`], or an `exp` with a finite argument end above 700, is among the
+/// [`takes_a_value_on_a_region`], or an `exp` with a finite argument end above 700 (under `free`
+/// also an infinite one when the argument holds a free parameter), is among the
 /// operators the value is computed from. `lo_open`, `hi_open`: the end is a limit of the real
 /// function and not a value of it: an infinite end, `gauss` at 0, `logistic` at 0 and 1, and the
 /// ends that follow them through the rules of `range_arm`. `classify_range` reads `region` and
@@ -2363,13 +2364,15 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
             let a = k(0);
             Bounds { range: range_of(-a.range.hi, -a.range.lo), lo_open: a.hi_open, hi_open: a.lo_open, ..a }
         }
-        // `eval` gives `+inf` above 700. A finite argument end above 700 sets `region`; an
-        // infinite end does not.
+        // `eval` gives `+inf` above 700. A finite argument end above 700 sets `region`. An
+        // infinite end sets it only under `free` when the argument holds a free parameter, which
+        // can put the argument end on either side of 700.
         Exp => {
             let a = k(0);
             let at = |v: f64| if v > 700.0 { f64::INFINITY } else { v.exp() };
             let cut = a.range.hi > 700.0 && a.range.hi.is_finite();
-            Bounds { range: range_of(at(a.range.lo), at(a.range.hi)), region: a.region || cut, ..a }
+            let free_cut = free && a.range.hi == f64::INFINITY && has_free_parameter(&n.kids[0]);
+            Bounds { range: range_of(at(a.range.lo), at(a.range.hi)), region: a.region || cut || free_cut, ..a }
         }
         Gauss => {
             let a = k(0);
@@ -4745,6 +4748,85 @@ mod tests {
         assert_eq!(eval(&un(Exp, c(700.0f64.next_up())), &[]), inf);
         assert_eq!(eval(&rows[8].0, &[]), 0.0);
         assert_eq!(eval(&rows[9].0, &[]), 0.0);
+    }
+
+    /// #1657: `gauss(g) / exp(c + logistic(x))` with a free `c`, where `g` is the input `y` or
+    /// the input `x`. A `Some` from `fixed_position_for_any_constants` has to hold for every
+    /// value of `c`, so the answer is `None` at thresholds 0 and 1e-30. The filled-in
+    /// `fixed_position` at threshold 0 is not long for `c` from 699.1 to 700.5, and `eval` at
+    /// `c` = 699.5 depends on `x`. With `g` = `x` the two operands share an input, which already
+    /// gives `None` (#1642); with `g` = `y` only the `exp` rule can.
+    #[test]
+    fn any_constants_agrees_with_every_filled_in_constant_over_exp_of_constant_plus_logistic() {
+        use Op::*;
+        for numerator_input in [0, 1] {
+            let tree = |c: f64| {
+                let argument = bin(Add, constant(c), un(Logistic, input(0)));
+                bin(Div, un(Gauss, input(numerator_input)), un(Exp, argument))
+            };
+            for threshold in [0.0, 1e-30] {
+                for c in [-1.0, 0.0, 1.0, 699.0, 699.1, 699.5, 699.9, 700.0, 700.5] {
+                    let got = fixed_position_for_any_constants(&tree(c), threshold);
+                    assert_eq!(got, None, "gauss(input {numerator_input}), c = {c}, threshold {threshold}");
+                }
+            }
+            for (c, filled_in) in [(699.1, None), (699.5, None), (699.9, None), (700.0, None), (700.5, Some(false))] {
+                assert_eq!(fixed_position(&tree(c), 0.0), filled_in, "gauss(input {numerator_input}), c = {c}");
+            }
+            let t = tree(699.5);
+            assert_eq!(eval(&t, &[0.0, 0.0]), 9.85967654375977e-305);
+            assert_eq!(eval(&t, &[1.0, 0.0]), 0.0);
+            assert!(eval(&t, &[-1.0, 0.0]) > 0.0);
+        }
+    }
+
+    /// #1657: `exp` of an input, of an input scaled by a constant, and `abs(y) / exp(logistic(c))`
+    /// (a constant in a finite argument) stay long for any constants at threshold 0. With the
+    /// constants fixed, `abs(y) / exp(0 + x)` stays long.
+    #[test]
+    fn any_constants_keeps_exp_trees_without_a_free_cut_long_at_threshold_0() {
+        use Op::*;
+        let x = || input(0);
+        assert_eq!(fixed_position_for_any_constants(&un(Exp, x()), 0.0), Some(true));
+        assert_eq!(fixed_position_for_any_constants(&un(Exp, bin(Mul, constant(2.0), x())), 0.0), Some(true));
+        assert_eq!(fixed_position_for_any_constants(&un(Abs, un(Exp, x())), 0.0), Some(true));
+        let bounded = bin(Div, un(Abs, input(1)), un(Exp, un(Logistic, constant(0.0))));
+        assert_eq!(fixed_position_for_any_constants(&bounded, 0.0), Some(true));
+        let filled_in = bin(Div, un(Abs, input(1)), un(Exp, bin(Add, constant(0.0), x())));
+        assert_eq!(fixed_position(&filled_in, 0.0), Some(true));
+    }
+
+    /// #1657: grid probe against `eval`. For the trees below, the constants -1 to 700.5 and the
+    /// inputs x = -5.00, -4.99, ..., 5.00 (y = 0), a `Some` from `fixed_position_for_any_constants`
+    /// at threshold 0 matches `eval` above or not above 0 at every grid point. A grid check, not a
+    /// proof.
+    #[test]
+    fn any_constants_answer_matches_eval_on_a_grid_over_exp_of_constant_plus_input() {
+        use Op::*;
+        let cs = [-1.0, 0.0, 1.0, 699.0, 699.1, 699.5, 699.9, 700.0, 700.5];
+        let shifted = |c: f64| bin(Add, constant(c), un(Logistic, input(0)));
+        let builders: Vec<(&str, Box<dyn Fn(f64) -> Node>)> = vec![
+            ("gauss(x) / exp(c + logistic(x))", Box::new(move |c| bin(Div, un(Gauss, input(0)), un(Exp, shifted(c))))),
+            ("gauss(y) / exp(c + logistic(x))", Box::new(move |c| bin(Div, un(Gauss, input(1)), un(Exp, shifted(c))))),
+            ("1 / exp(c + logistic(x))", Box::new(move |c| bin(Div, constant(1.0), un(Exp, shifted(c))))),
+            ("gauss(x) * exp(c + logistic(x))", Box::new(move |c| bin(Mul, un(Gauss, input(0)), un(Exp, shifted(c))))),
+            ("gauss(y) * exp(c + logistic(x))", Box::new(move |c| bin(Mul, un(Gauss, input(1)), un(Exp, shifted(c))))),
+            ("exp(c + logistic(x))", Box::new(move |c| un(Exp, shifted(c)))),
+            ("exp(2 * x)", Box::new(|_| un(Exp, bin(Mul, constant(2.0), input(0))))),
+        ];
+        let mut claims = Vec::new();
+        for (name, build) in &builders {
+            let Some(claim) = fixed_position_for_any_constants(&build(0.0), 0.0) else { continue };
+            claims.push(*name);
+            for c in cs {
+                let t = build(c);
+                for i in 0..=1000 {
+                    let x = -5.0 + i as f64 * 0.01;
+                    assert_eq!(eval(&t, &[x, 0.0]) > 0.0, claim, "{name}: c = {c}, x = {x}");
+                }
+            }
+        }
+        assert!(!claims.is_empty(), "no tree gave an answer");
     }
 
     /// #1648: an argument tree whose range is a point, a closed interval or a half-line. Each
