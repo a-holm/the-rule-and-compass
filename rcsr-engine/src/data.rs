@@ -5759,7 +5759,8 @@ fn parse_iso(s: &str, spec: &TimeSpec) -> Result<ParsedTime, String> {
 /// Accepts plain numbers (returned unchanged), `YYYY-MM-DD` (as UTC midnight,
 /// for backwards compatibility of this helper), `YYYY/MM/DD` and an optional
 /// `T`/space separated `HH:MM[:SS[.fff]]` with `Z` or `±HH:MM` offsets.
-/// The year has four digits; the other fields are digits only.
+/// The year has four digits; month, day, hour and minute have one or two digits;
+/// seconds are digits with an optional fraction.
 /// [`time_keys_with`] is the column-level entry point and enforces the
 /// date-only policy.
 pub fn parse_time(s: &str) -> Option<f64> {

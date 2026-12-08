@@ -178,7 +178,7 @@ fn offset_less_iso_is_reported_as_utc_not_assumed_silently() {
 
 #[test]
 fn iso_year_must_have_four_digits() {
-    for s in [
+    let accepted = [
         "24-01-02",
         "024-01-02",
         "02024-01-02",
@@ -189,23 +189,31 @@ fn iso_year_must_have_four_digits() {
         "01/02/2024",
         "99999999999999-01-01",
         "9223372036854775807-01-01",
-    ] {
-        assert_eq!(data::parse_time(s), None, "{s}");
-    }
+    ]
+    .into_iter()
+    .filter(|s| data::parse_time(s).is_some())
+    .collect::<Vec<_>>();
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
 }
 
 #[test]
 fn iso_fields_are_digits_only() {
-    for s in [
+    let accepted = [
         "2024-+1-02",
         "2024-01-+2",
         "2024-01-02T10:00:5e0",
         "2024-01-02T10:00:inf",
         "2024-01-02T+1:00:00",
         "2024-001-02",
-    ] {
-        assert_eq!(data::parse_time(s), None, "{s}");
-    }
+        "2024-01-02T100:00:00",
+        "2024-01-02T10:000:00",
+        "2024-01-02T10:00:123",
+        "2024-01-02T10:00:5.",
+    ]
+    .into_iter()
+    .filter(|s| data::parse_time(s).is_some())
+    .collect::<Vec<_>>();
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
 }
 
 #[test]
