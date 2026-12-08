@@ -5636,15 +5636,22 @@ fn parse_iso(s: &str, spec: &TimeSpec) -> Result<ParsedTime, String> {
             if clock.is_some() { " with an optional clock" } else { "" }
         ));
     }
-    let y: i64 = parts[0]
-        .parse()
-        .map_err(|_| format!("'{}': bad year '{}'", s, parts[0]))?;
-    let mo: i64 = parts[1]
-        .parse()
-        .map_err(|_| format!("'{}': bad month '{}'", s, parts[1]))?;
-    let d: i64 = parts[2]
-        .parse()
-        .map_err(|_| format!("'{}': bad day '{}'", s, parts[2]))?;
+    let digits = |p: &str, max: usize| p.len() <= max && !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if !(parts[0].len() == 4 && digits(parts[0], 4)) {
+        return Err(format!(
+            "'{}': the year must have four digits (YYYY-MM-DD), got '{}'",
+            s, parts[0]
+        ));
+    }
+    if !digits(parts[1], 2) {
+        return Err(format!("'{}': bad month '{}'", s, parts[1]));
+    }
+    if !digits(parts[2], 2) {
+        return Err(format!("'{}': bad day '{}'", s, parts[2]));
+    }
+    let y: i64 = parts[0].parse().map_err(|_| format!("'{}': bad year '{}'", s, parts[0]))?;
+    let mo: i64 = parts[1].parse().map_err(|_| format!("'{}': bad month '{}'", s, parts[1]))?;
+    let d: i64 = parts[2].parse().map_err(|_| format!("'{}': bad day '{}'", s, parts[2]))?;
     if !(1..=12).contains(&mo) {
         return Err(format!("'{}': month {} is out of range", s, mo));
     }
@@ -5685,19 +5692,22 @@ fn parse_iso(s: &str, spec: &TimeSpec) -> Result<ParsedTime, String> {
         if tp.len() < 2 || tp.len() > 3 {
             return Err(format!("'{}': expected HH:MM[:SS[.fff]]", s));
         }
-        let hh: i64 = tp[0]
-            .trim()
-            .parse()
-            .map_err(|_| format!("'{}': bad hour '{}'", s, tp[0]))?;
-        let mm: i64 = tp[1]
-            .trim()
-            .parse()
-            .map_err(|_| format!("'{}': bad minute '{}'", s, tp[1]))?;
+        let hh: i64 = Some(tp[0].trim())
+            .filter(|p| digits(p, 2))
+            .and_then(|p| p.parse().ok())
+            .ok_or_else(|| format!("'{}': bad hour '{}'", s, tp[0]))?;
+        let mm: i64 = Some(tp[1].trim())
+            .filter(|p| digits(p, 2))
+            .and_then(|p| p.parse().ok())
+            .ok_or_else(|| format!("'{}': bad minute '{}'", s, tp[1]))?;
         let ss: f64 = if tp.len() == 3 {
-            tp[2]
-                .trim()
-                .parse()
-                .map_err(|_| format!("'{}': bad second '{}'", s, tp[2]))?
+            let sec = tp[2].trim();
+            let (whole, frac) = sec.split_once('.').map_or((sec, None), |(w, f)| (w, Some(f)));
+            let frac_ok = frac.map_or(true, |f| digits(f, usize::MAX));
+            Some(sec)
+                .filter(|_| digits(whole, 2) && frac_ok)
+                .and_then(|p| p.parse().ok())
+                .ok_or_else(|| format!("'{}': bad second '{}'", s, tp[2]))?
         } else {
             0.0
         };
@@ -5749,6 +5759,7 @@ fn parse_iso(s: &str, spec: &TimeSpec) -> Result<ParsedTime, String> {
 /// Accepts plain numbers (returned unchanged), `YYYY-MM-DD` (as UTC midnight,
 /// for backwards compatibility of this helper), `YYYY/MM/DD` and an optional
 /// `T`/space separated `HH:MM[:SS[.fff]]` with `Z` or `±HH:MM` offsets.
+/// The year has four digits; the other fields are digits only.
 /// [`time_keys_with`] is the column-level entry point and enforces the
 /// date-only policy.
 pub fn parse_time(s: &str) -> Option<f64> {

@@ -1,5 +1,11 @@
 //! #130: strict ISO 8601 offsets, an explicit date-only policy and numeric
 //! unit detection (s/ms/us/ns), with mixed formats refused.
+//! #1544: the year has four digits and the other fields are digits only.
+
+#[path = "common/rcsr.rs"]
+mod rcsr_cmd;
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use rcsr::data::{self, DateOnlyPolicy, TimeSpec, TimeUnit};
 
@@ -168,4 +174,124 @@ fn offset_less_iso_is_reported_as_utc_not_assumed_silently() {
         .any(|n| n.contains("interpreted as UTC")));
     assert!(rep.text_lines().iter().any(|l| l.contains("format=iso8601")));
     assert!(rep.json().contains("\"offset_rows\":0"));
+}
+
+#[test]
+fn iso_year_must_have_four_digits() {
+    for s in [
+        "24-01-02",
+        "024-01-02",
+        "02024-01-02",
+        "+2024-01-02",
+        "-2024-01-02",
+        "+024-01-02",
+        "01/02/03",
+        "01/02/2024",
+        "99999999999999-01-01",
+        "9223372036854775807-01-01",
+    ] {
+        assert_eq!(data::parse_time(s), None, "{s}");
+    }
+}
+
+#[test]
+fn iso_fields_are_digits_only() {
+    for s in [
+        "2024-+1-02",
+        "2024-01-+2",
+        "2024-01-02T10:00:5e0",
+        "2024-01-02T10:00:inf",
+        "2024-01-02T+1:00:00",
+        "2024-001-02",
+    ] {
+        assert_eq!(data::parse_time(s), None, "{s}");
+    }
+}
+
+#[test]
+fn iso_valid_values_are_unchanged() {
+    for (s, want) in [
+        ("2024-01-02", 1_704_153_600.0),
+        ("2024-1-2", 1_704_153_600.0),
+        ("2024/01/02", 1_704_153_600.0),
+        ("0000-01-01", -62_167_219_200.0),
+        ("2024-01-02T10:00:00.5", 1_704_189_600.5),
+        ("2024-01-02T09:30:00-05:00", 1_704_205_800.0),
+        ("2024-01-02T10:00:60", 1_704_189_660.0),
+    ] {
+        let got = data::parse_time(s).unwrap_or_else(|| panic!("{s} refused"));
+        assert_eq!(got.to_bits(), f64::to_bits(want), "{s}");
+    }
+}
+
+#[test]
+fn two_digit_year_column_is_refused_with_its_row() {
+    let t = table("t,y\n30-01-01,1\n30-01-02,2\n");
+    let err = data::time_keys_with(
+        &t,
+        0,
+        &TimeSpec {
+            date_only: DateOnlyPolicy::UtcMidnight,
+            ..spec()
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("data row 1") && err.contains("four digits"), "{err}");
+}
+
+fn lock_fixture(dir: &std::path::Path, name: &str, short_year: bool) -> std::path::PathBuf {
+    let mut csv = String::from("t,x,y\n");
+    let mut day = 1_893_456_000_i64 / 86_400;
+    for i in 0..400 {
+        let (yr, mo, d) = civil_from_days(day);
+        let yr = if short_year { yr % 100 } else { yr };
+        let x = (i as f64 / 7.0).sin();
+        csv.push_str(&format!("{yr:02}-{mo:02}-{d:02},{x},{}\n", 2.0 * x + 0.1));
+        day += 1;
+    }
+    let path = dir.join(name);
+    std::fs::write(&path, csv).unwrap();
+    path
+}
+
+/// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+#[test]
+fn two_digit_year_column_does_not_pass_a_lock() {
+    let dir = scratch::Scratch::new("iso-year-lock");
+    let d4 = lock_fixture(dir.path(), "d4.csv", false);
+    let d2 = lock_fixture(dir.path(), "d2.csv", true);
+
+    let bad = rcsr_cmd::rcsr()
+        .args(["--target", "y", "--vars", "x", "--cpu", "--no-dev-log", "--seed", "3", "--quiet"])
+        .arg("--data")
+        .arg(&d2)
+        .args(["--time", "t", "--split", "temporal", "--date-only", "utc-midnight"])
+        .args(["--lockbox", "2030-06-01,2030-09-01", "--eval-expr", "0"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(!bad.status.success(), "{err}");
+    assert!(err.contains("four digits"), "{err}");
+
+    let ok = rcsr_cmd::rcsr()
+        .args(["audit", "--target", "y", "--time", "t", "--lockbox", "2030-06-01,2030-09-01"])
+        .arg("--data")
+        .arg(&d4)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&ok.stdout);
+    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    assert!(out.contains("rows left out=221"), "{out}");
 }

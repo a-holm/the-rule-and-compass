@@ -680,7 +680,8 @@ HOW ROWS ARE SPLIT (important for time series and panel data):
                              so does a table stamp beyond +-1099511627776.
                              embargo_source is flag, lookback or purge
   --time <col>              time/ordering column; implies temporal. Accepts
-                             epoch numbers or ISO 8601 with a Z / +-HH:MM offset
+                             epoch numbers or ISO 8601 with a Z / +-HH:MM offset;
+                             the year has four digits
   --date-only <policy>       date-only time values: error (default, refuses an
                              under-specified instant), utc-midnight or
                              session-close (21:00 UTC)
@@ -11994,7 +11995,7 @@ OPTIONS:
                              scored_by=cpu_f64
   --vars <a,b,...>           feature columns (default: all numeric except target,
                              time and group)
-  --time <col>               time/ordering column (numbers or YYYY-MM-DD)
+  --time <col>               time/ordering column (numbers or YYYY-MM-DD; the year has four digits)
   --group-by <col>           panel group column; positions and costs are per
                              group and rows sharing a timestamp are equal-weighted
   --window <spec>            LABEL,TRAIN_START,TRAIN_END,TEST_START,TEST_END
