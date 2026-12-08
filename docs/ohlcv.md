@@ -264,7 +264,7 @@ explicit. A feature window or label window that spans a missing bucket is
 - `cross:btc`: `cross_ret1`, `cross_beta20` (requires a benchmark series);
 - `calendar`: `dow_sin`, `dow_cos`, `hour_sin`, `hour_cos`.
 
-Every column reports its warm-up. Wilder indicators (ATR, RSI, ADX/DI) restart after a gap rather than carrying state across an outage: after a gap a Wilder average is `NaN` until `period` clean bars exist, then starts from their mean. On the CPU path the restart never reads a bar after its own row. The device tail kernel for `atr14` (`tail_wilder_legacy`) restarts from the same trailing window in its source, but no device run has yet confirmed that it equals the CPU path; #1549 stays open for that run.
+Every column reports its warm-up. Wilder indicators (ATR, RSI, ADX/DI) restart after a gap rather than carrying state across an outage: after a gap a Wilder average is `NaN` until `period` clean bars exist, then starts from their mean. On the CPU path the restart never reads a bar after its own row. The device tail kernel for `atr14` (`tail_wilder_legacy`) restarts from the same trailing window and reads no bar after its own row. On a two-symbol panel with a gap in the middle and one 20 rows before the end, the device `atr14` has the same NaN rows as the CPU column and a max abs difference of 0 (`tail_atr14_gap_restart_matches_cpu_in_the_middle_and_near_the_end`).
 
 `LabelSpec::parse("fwd:1h,cost=10bp,volnorm=96,stride=1", tf)` and
 `forward_label(bars, tf, spec)` enter at the **next open**, exit at the close

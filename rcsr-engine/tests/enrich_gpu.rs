@@ -749,7 +749,7 @@ fn tail_atr14_gap_restart_matches_cpu_in_the_middle_and_near_the_end() {
     let src = dir.join("in.rcsb").to_string_lossy().into_owned();
     let cpu_out = dir.join("cpu.rcsb").to_string_lossy().into_owned();
     let gpu_out = dir.join("gpu.rcsb").to_string_lossy().into_owned();
-    let _floor = sanitizer::active().then(Floor::zero);
+    let _floor = Floor::zero();
     let n = sanitizer::pick(20_000usize, 3_000);
     let mut rows = Vec::new();
     for (sym, mid) in [("AAA", n / 2), ("BBB", n / 3)] {
@@ -774,16 +774,38 @@ fn tail_atr14_gap_restart_matches_cpu_in_the_middle_and_near_the_end() {
         let a = column(&cpu_out, name);
         let b = column(&gpu_out, name);
         assert_eq!(a.len(), b.len());
+        let mut max_diff = 0.0f64;
         for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
             assert_eq!(x.is_finite(), y.is_finite(), "{name} row {i}: NaN mask CPU {x:?} GPU {y:?}");
             assert!(close_enough(*x, *y), "{name} row {i}: CPU {x:?} vs GPU {y:?}");
+            if x.is_finite() {
+                max_diff = max_diff.max((x - y).abs());
+            }
         }
+        eprintln!("atr gap restart: {name} {} rows, {} finite, max abs diff {max_diff:e}", a.len(), a.iter().filter(|v| v.is_finite()).count());
         for sym in 0..2 {
             let base = sym * n;
             let mid = if sym == 0 { n / 2 } else { n / 3 };
             assert!(b[base + mid + 14 + 30].is_finite(), "{name}: no restart after the middle gap");
             assert!(b[base + n - 6].is_finite(), "{name}: no restart 6 rows before the end");
-            assert!(b[base + n - 7].is_nan(), "{name}: masked row before the end restart");
+        }
+    }
+    // `atr14` is masked for the 14 rows from a gap row on; `natr14` is the
+    // python recurrence and restarts on the gap row, so it stays finite.
+    let atr_cpu = column(&cpu_out, "atr14");
+    let atr_gpu = column(&gpu_out, "atr14");
+    let natr_cpu = column(&cpu_out, "natr14");
+    let natr_gpu = column(&gpu_out, "natr14");
+    for sym in 0..2 {
+        let base = sym * n;
+        let mid = if sym == 0 { n / 2 } else { n / 3 };
+        for (what, from, to) in [("middle", mid, mid + 13), ("end", n - 20, n - 7)] {
+            for r in from..=to {
+                assert!(atr_cpu[base + r].is_nan(), "atr14 CPU row {r} of the {what} gap window is finite");
+                assert!(atr_gpu[base + r].is_nan(), "atr14 GPU row {r} of the {what} gap window is finite");
+                assert!(natr_cpu[base + r].is_finite(), "natr14 CPU row {r} of the {what} gap window is NaN");
+                assert!(natr_gpu[base + r].is_finite(), "natr14 GPU row {r} of the {what} gap window is NaN");
+            }
         }
     }
 }
