@@ -309,6 +309,8 @@ STUB
 chmod +x "$T/bin/b-holds"
 cleanup_pids() { local p; p=$(cat "$T"/pid-* 2> /dev/null); kill -KILL $p 2> /dev/null; gone $p; rm -f "$T"/pid-*; }
 
+fault oc-missing && rm -rf "$T/oc"
+fault no-b-holds && mv "$T/bin/b-holds" "$T/bin/b-holds.off"
 # finding 1a: the lock file is replaced (rm, then a new hold B creates a new inode): B is never signalled
 cat > "$T/bin/replace-lock" <<'STUB'
 #!/usr/bin/env bash
@@ -331,6 +333,7 @@ check lost-replaced-b-kept "$(alive "$(cat "$T/pid-b")" && echo alive || echo go
 check lost-replaced-held-kept "$(alive "$(cat "$T/pid-held")" && echo alive || echo gone)" "alive"
 has lost-replaced-logged "$log" '^lock-run: ownership of the flock is gone'
 cleanup_pids
+fault oc-missing && fault_stop
 
 # finding 1b: a descendant releases the flock (flock -u) and a new hold B locks the same inode: B is never signalled
 cat > "$T/bin/release-lock" <<'STUB'
@@ -354,6 +357,7 @@ check lost-released-b-kept "$(alive "$(cat "$T/pid-b")" && echo alive || echo go
 check lost-released-held-kept "$(alive "$(cat "$T/pid-held")" && echo alive || echo gone)" "alive"
 has lost-released-logged "$log" '^lock-run: ownership of the flock is gone'
 cleanup_pids
+fault no-b-holds && fault_stop
 
 # finding 3: no group signals. A process that closed the lock fd and stayed in the session is not signalled; one that kept it is
 cat > "$T/bin/close-fd" <<'STUB'
@@ -382,6 +386,7 @@ trap 'exit 7' TERM
 echo $! > "$FAKE_DIR/pid-held"
 echo "$$" > "$FAKE_DIR/pid-block"
 . "$FIFO_LIB"
+fault block-dies && kill -KILL $$
 fifo_put "$FAKE_DIR/fifo/ready" "$PPID"
 wait
 STUB
@@ -398,6 +403,7 @@ check term-held-gone "$(alive "$(cat "$T/pid-held")" && echo alive || echo gone)
 check term-block-gone "$(alive "$(cat "$T/pid-block")" && echo alive || echo gone)" "gone"
 check term-lockrun-gone "$(alive "$lockrun_pid" && echo alive || echo gone)" "gone"
 cleanup_pids
+fault block-dies && fault_stop
 
 # finding 2: the command runs under timeout -k; a stub case reads the log, a real timeout ends a command that ignores TERM
 check kill-after-stub "$(tail -n 1 "$T/timeouts.kill")" "30"
@@ -570,6 +576,10 @@ fifo_line "$T/fifo/silent" 1; r=$?
 check fifo-dead-writer-block "$([ "$r" -gt 128 ] && echo timeout || echo "rc=$r")" "timeout"
 out=$(fifo_read "$T/fifo/silent" fifo-named 1)
 check fifo-read-names-failure "$(grep -c '^FAIL fifo-named: ' <<<"$out")" "1"
+
+# a FIFO write opens read-write: it returns with no reader and no other writer
+mkfifo "$T/fifo/orphan"
+fifo_put "$T/fifo/orphan" x; check fifo-put-no-reader "$?" "0"
 
 # the wall-clock limit: a file that blocks is killed with its children, exit 124 and a line on stderr
 cat > "$T/wall.sh" <<STUB

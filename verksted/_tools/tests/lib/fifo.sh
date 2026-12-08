@@ -37,6 +37,17 @@ fifo_read() {
   return 1
 }
 
+# fault <name>: true when the run was started with TEST_FAULT=<name> (test-fifo-faults.sh does that to break one FIFO partner).
+fault() { [ "${TEST_FAULT:-}" = "$1" ]; }
+
+# fault_stop: a run with a fault ends here, non-zero. A fault that raised no check failure is a failure of its own.
+fault_stop() {
+  [ -n "${TEST_FAULT:-}" ] || return 0
+  [ "$fails" -gt 0 ] || echo "FAIL fault-undetected: TEST_FAULT=$TEST_FAULT raised no check failure"
+  echo "$(basename "${BASH_SOURCE[1]}"): stopped after the fault $TEST_FAULT"
+  exit 1
+}
+
 # wall_clock_guard "$@": call first in a test file. Runs the file again under timeout -k 10 $TEST_WALL_SECONDS (default 300)
 # in its own process group; exit 124 and a line on stderr when the limit is hit.
 wall_clock_guard() {

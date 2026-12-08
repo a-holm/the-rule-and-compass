@@ -99,7 +99,7 @@ fake_blocking_sleep() {
   cat > "$1/sleep" <<'FAKE'
 #!/usr/bin/env bash
 . "$FIFO_LIB"
-fifo_put "${FAKE_READY:?}" ready
+fault no-ready || fifo_put "${FAKE_READY:?}" ready
 fifo_line "${FAKE_GO:?}" || { echo "fifo-timeout: blocking sleep got no go line" >&2; exit 98; }
 FAKE
   chmod +x "$1/sleep"

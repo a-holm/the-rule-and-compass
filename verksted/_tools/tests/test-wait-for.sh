@@ -11,6 +11,8 @@ W=$HERE/../wait-for.sh
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export VCLOCK=$T/clock
+export RCSR_WAIT_LOCKS=$T/locks
+mkdir -p "$T/locks"
 fails=0
 check() {
   if [ "$2" != "$3" ]; then
@@ -139,8 +141,7 @@ vclock_reset; w --exe "$T/bin/other" --timeout 2 > /dev/null; check exe-none-rc 
 
 # one wait per target: a second wait on a target that a live wait watches exits 3 and names the first pid; another target starts.
 # The first wait blocks in its first poll on fifos, so the lock is held at a known point.
-mkdir -p "$T/blk" "$T/locks"; fake_blocking_sleep "$T/blk"
-export RCSR_WAIT_LOCKS=$T/locks
+mkdir -p "$T/blk"; fake_blocking_sleep "$T/blk"
 fifo_make "$T/ready" "$T/go"
 first_wait() { # first_wait <wait-for arguments>: starts the blocked first wait in the background; sets first
   FAKE_READY=$T/ready FAKE_GO=$T/go PATH="$T/blk:$PATH" RCSR_POLL=1 bash "$W" "$@" > /dev/null 2>&1 &
@@ -150,6 +151,7 @@ first_wait() { # first_wait <wait-for arguments>: starts the blocked first wait 
 end_first() { kill "$first" 2> /dev/null; fifo_put "$T/go" go; wait "$first" 2> /dev/null; }
 : > "$T/lock1.log"
 first_wait --log "$T/lock1.log" --timeout 600
+fault no-ready && { end_first; fault_stop; }
 vclock_reset
 out=$(w --log "$T/lock1.log" --timeout 2 2>&1); rc=$?
 check lock-log-rc "$rc" 3
