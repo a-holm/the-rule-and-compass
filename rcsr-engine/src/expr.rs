@@ -2138,7 +2138,9 @@ fn range_of(lo: f64, hi: f64) -> OutputRange {
 /// constant operand that is, or under `free` may be, a value that makes it constant on a region,
 /// or a `div`, `mod` or `between` with such a first operand (see `degenerate_operand`), or, under
 /// `free`, a subtree that reads no input, holds a free parameter and has a lower end that is a
-/// value of the function (see `free_touch`), is among the operators the value is computed from.
+/// value of the function (see `free_touch`), or a `mul` with a factor that reads no input, holds a
+/// free parameter and has 0 as a value (see `free_zero_factor`), is among the operators the value is
+/// computed from.
 /// `lo_open`, `hi_open`: the end is a limit of the real
 /// function and not a value of it: an infinite end, `gauss` at 0, `logistic` at 0 and 1, and the
 /// ends that follow them through the rules of `range_arm`. `classify_range` reads `region` and
@@ -2376,6 +2378,18 @@ fn free_touch(n: &Node, free: bool, b: &Bounds) -> bool {
         && input_reads(n, free, &mut false) == 0
 }
 
+/// Whether, under `free`, the `Mul` factor `n` with bounds `b` reads no input, holds a free
+/// parameter and has 0 as a value of its range. A value of the constants may then make the product 0
+/// on every row.
+fn free_zero_factor(n: &Node, free: bool, b: &Bounds) -> bool {
+    let (lo, hi) = (b.range.lo, b.range.hi);
+    free
+        && (lo < 0.0 || (lo == 0.0 && !b.lo_open))
+        && (hi > 0.0 || (hi == 0.0 && !b.hi_open))
+        && has_free_parameter(n)
+        && input_reads(n, free, &mut false) == 0
+}
+
 fn range_arm(n: &Node, free: bool) -> Bounds {
     use Op::*;
     let k = |i: usize| range_with(&n.kids[i], free);
@@ -2582,7 +2596,8 @@ fn range_arm(n: &Node, free: bool) -> Bounds {
         }
         Mul => {
             let (a, b) = (k(0), k(1));
-            Bounds { region: a.region || b.region, ..Bounds::plain(range_product(a.range, b.range)) }
+            let zeroed = free_zero_factor(&n.kids[0], free, &a) || free_zero_factor(&n.kids[1], free, &b);
+            Bounds { region: a.region || b.region || zeroed, ..Bounds::plain(range_product(a.range, b.range)) }
         }
         // `eval` gives `a / b`. A constant numerator of 0 or a non-finite value makes the quotient
         // constant on a set of inputs; any other constant numerator does not.
@@ -5619,6 +5634,78 @@ mod tests {
             if got.is_some() {
                 bad.push(format!("{text}: fixed_position_for_any_constants is {got:?}, want None"));
             }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn fixed_position_free_zero_factor_gives_no_answer_for_any_constants() {
+        use Op::*;
+        let (x, c) = (|| input(0), constant);
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = constant_operand_rows();
+        // (tree written with the constants that put it on the threshold, threshold)
+        let table: Vec<(Node, f64)> = vec![
+            (un(Abs, bin(Mul, c(0.0), x())), 0.0),
+            (un(Abs, un(Erf, bin(Mul, c(0.0), x()))), 0.0),
+            (un(Abs, un(Erf, bin(Mul, x(), c(0.0)))), 0.0),
+            (un(Abs, un(Tanh, un(Tanh, bin(Mul, c(0.0), x())))), 0.0),
+            (un(Abs, bin(Add, bin(Mul, c(0.0), x()), c(0.0))), 0.0),
+            (un(Abs, bin(Mul, bin(Sub, c(0.0), c(0.0)), x())), 0.0),
+            (un(Cosh, bin(Mul, c(0.0), x())), 1.0),
+            (un(Abs, bin(Mul, bin(Mul, c(0.0), c(0.7)), x())), 0.0),
+        ];
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, threshold) in &table {
+            let text = to_string_exact(tree, &names);
+            if rows.iter().any(|r| eval(tree, r) != *threshold) {
+                bad.push(format!("{text}: a sampled row is not {threshold}"));
+            }
+            let got = fixed_position(tree, *threshold);
+            if got != Some(false) {
+                bad.push(format!("{text}: fixed_position is {got:?}, want Some(false)"));
+            }
+            let got = fixed_position_for_any_constants(tree, *threshold);
+            if got.is_some() {
+                bad.push(format!("{text}: fixed_position_for_any_constants is {got:?}, want None"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn fixed_position_free_zero_factor_controls_stay_fixed() {
+        use Op::*;
+        let (x, y, c) = (|| input(0), || input(1), constant);
+        let names = ["x".to_string(), "y".to_string()];
+        let rows = constant_operand_rows();
+        // (tree, threshold, `fixed_position_for_any_constants`)
+        let table: Vec<(Node, f64, Option<bool>)> = vec![
+            (un(Abs, bin(Mul, un(Gauss, c(0.7)), x())), 0.0, Some(true)),
+            (un(Abs, bin(Mul, x(), un(Logistic, c(0.7)))), 0.0, Some(true)),
+            (un(Abs, bin(Mul, un(Neg, un(Logistic, c(0.7))), x())), 0.0, Some(true)),
+            (un(Abs, bin(Mul, x(), y())), 0.0, Some(true)),
+            (un(Abs, bin(Mul, x(), bin(Add, y(), c(0.7)))), 0.0, Some(true)),
+            (un(Abs, bin(Add, x(), c(0.7))), -1.0, Some(true)),
+            (un(Abs, bin(Add, bin(Mul, aggregate(AggKind::Mean, Some(0), 0.0), x()), un(Abs, y()))), 0.0, Some(true)),
+        ];
+        let mut bad: Vec<String> = Vec::new();
+        for (tree, threshold, want) in &table {
+            let text = to_string_exact(tree, &names);
+            let got = fixed_position_for_any_constants(tree, *threshold);
+            if got != *want {
+                bad.push(format!("{text} at {threshold}: fixed_position_for_any_constants is {got:?}, want {want:?}"));
+            }
+            if *want == Some(true) && rows.iter().any(|r| eval(tree, r) <= *threshold) {
+                bad.push(format!("{text} at {threshold}: a sampled row is at or below the threshold"));
+            }
+        }
+        let with_zero = un(Abs, bin(Add, bin(Mul, c(0.0), x()), un(Abs, y())));
+        if rows.iter().any(|r| eval(&with_zero, r) <= 0.0) {
+            bad.push("abs(0 * x + abs(y)): a sampled row is at or below 0".to_string());
+        }
+        if fixed_position(&with_zero, 0.0) != Some(true) {
+            bad.push(format!("abs(0 * x + abs(y)): fixed_position is {:?}", fixed_position(&with_zero, 0.0)));
         }
         assert!(bad.is_empty(), "{bad:#?}");
     }
