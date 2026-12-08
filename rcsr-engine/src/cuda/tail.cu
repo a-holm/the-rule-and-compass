@@ -509,8 +509,10 @@ __device__ void tail_wilder_py(double *x, const long long *t, int start, int len
     }
 }
 
-/* #125 `wilder()`: seed on the first complete finite window, restart on a gap
-   mask, and mask the warm-up. This is the canonical standalone `atr14`. */
+/* #125 `wilder()`: seed on the first complete finite window, drop the state on
+   a gap mask or a non-finite value, and restart from the trailing window of the
+   first clean row. No row reads a bar after itself. This is the canonical
+   standalone `atr14`. */
 __device__ void tail_wilder_legacy(const double *x, const long long *t,
                                    int start, int len, int step, int period,
                                    double *out)
@@ -533,6 +535,7 @@ __device__ void tail_wilder_legacy(const double *x, const long long *t,
     double prev = seed / (double)period;
     out[start + first + period - 1] = prev;
     int look = period + 1;
+    bool live = true;
     for (int p = first + period; p < n; ++p) {
         int i = start + p;
         bool gap = false;
@@ -542,22 +545,26 @@ __device__ void tail_wilder_legacy(const double *x, const long long *t,
             if (t[start + j] - t[start + j - 1] != (long long)step) { gap = true; break; }
         }
         if (gap || !isfinite(x[i])) {
-            if (p + period <= n) {
-                bool ok = true;
-                for (int j = 0; j < period; ++j) {
-                    if (!isfinite(x[start + p + j])) { ok = false; break; }
-                }
-                if (ok) {
-                    double s = 0.0;
-                    for (int j = 0; j < period; ++j) s += x[start + p + j];
-                    prev = s / (double)period;
-                    out[start + p + period - 1] = prev;
-                }
-            }
+            live = false;
             continue;
         }
-        prev = (prev * (double)(period - 1) + x[i]) / (double)period;
-        out[i] = prev;
+        if (live) {
+            prev = (prev * (double)(period - 1) + x[i]) / (double)period;
+            out[i] = prev;
+            continue;
+        }
+        /* Restart: seed from the trailing window x[p - period + 1 .. p]. */
+        bool ok = true;
+        for (int j = p + 1 - period; j <= p; ++j) {
+            if (!isfinite(x[start + j])) { ok = false; break; }
+        }
+        if (ok) {
+            double s = 0.0;
+            for (int j = p + 1 - period; j <= p; ++j) s += x[start + j];
+            prev = s / (double)period;
+            out[i] = prev;
+            live = true;
+        }
     }
 }
 
