@@ -239,10 +239,49 @@ FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; 
 check clean-run-rc "$r" "0"
 hasnt clean-run-quiet "$log" 'lock-run:'
 
+# exit window: a holder that has been sent TERM keeps the flock until it has ended, so gone is the barrier before the next case.
+# slow-exit takes the flock, and on TERM stays alive until a line arrives on the release fifo
+cat > "$T/bin/slow-exit" <<'STUB'
+#!/usr/bin/env bash
+. "$FIFO_LIB"
+exec 8> "$FAKE_DIR/oc/full-suite.lock"
+flock -n 8 || { fifo_put "$FAKE_DIR/fifo/slow-ready" fail; exit 1; }
+trap 'fifo_line "$FAKE_DIR/fifo/slow-release" 60; exit 0' TERM
+tail -f /dev/null 8>&- > /dev/null 2>&1 &
+echo $! > "$FAKE_DIR/pid-slow-tail"
+fifo_put "$FAKE_DIR/fifo/slow-ready" ready
+while :; do wait; done
+STUB
+chmod +x "$T/bin/slow-exit"
+mkdir -p "$T/fifo"
+fifo_make "$T/fifo/slow-ready" "$T/fifo/slow-release"
+FAKE_DIR=$T "$T/bin/slow-exit" > /dev/null 2>&1 &
+slow=$!
+fifo_read "$T/fifo/slow-ready" slow-exit-ready
+kill -TERM "$slow"
+check slow-exit-holds "$(lock_holders | grep -cx "$slow")" "1"
+FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; r=$?
+check slow-exit-lock-busy-rc "$r" "75"
+RCSR_POLL=0.1 RCSR_WAIT_LOCKS="$T/waits" bash "$HERE/../wait-for.sh" --pid "$slow" --timeout 1 > /dev/null 2>&1; r=$?
+check slow-exit-gone-blocks "$r" "124"
+fifo_put "$T/fifo/slow-release" go
+gone "$slow"; r=$?
+check slow-exit-gone-rc "$r" "0"
+check slow-exit-no-holder "$(lock_holders | tr '\n' ' ')" ""
+FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; r=$?
+check slow-exit-lock-free-rc "$r" "0"
+wait "$slow" 2> /dev/null
+
 # guard: lock-run signals only processes that share the flock of its own hold. Every path here is the temp dir; $T/oc/full-suite.lock
 # stands for the machine lock that rc-run.sh used to scan whatever lock the lock script took.
-holder_pid() { ( exec 7> "$1"; flock -n 7 && exec tail -f /dev/null > /dev/null 2>&1 ) & echo $!; }
+holder_pid() {
+  rm -f "$T/holder-ready"
+  ( exec 7> "$1"; flock -n 7 && { echo ready > "$T/holder-ready"; exec tail -f /dev/null > /dev/null 2>&1; } ) &
+  RCSR_POLL=0.1 RCSR_WAIT_LOCKS="$T/waits" bash "$HERE/../wait-for.sh" --file "$T/holder-ready" --timeout 60 > /dev/null 2>&1
+  echo $!
+}
 other=$(holder_pid "$T/oc/full-suite.lock")
+check guard-holder-ready "$(lock_holders | grep -cx "$other")" "1"
 trap 'kill -KILL "$bystander" "$other" $(cat "$T"/pid-* 2> /dev/null) 2> /dev/null; rm -rf "$T"' EXIT
 # a hold of another lock file: the holder of the standing lock file survives and nothing is signalled
 FAKE_LOCK=$T/second.lock FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- leave-children > /dev/null 2>&1; r=$?
@@ -251,6 +290,7 @@ check guard-other-lock-holder-kept "$(alive "$other" && echo alive || echo gone)
 check guard-other-lock-children-left "$(alive "$(cat "$T/pid-same-session")" && echo alive || echo gone)" "alive"
 has guard-other-lock-logged "$log" '^lock-run: no flock held by this process; nothing will be signalled$'
 kill -KILL $(cat "$T/pid-same-session" "$T/pid-other-session") 2> /dev/null
+gone $(cat "$T/pid-same-session" "$T/pid-other-session")
 # a lock script that takes no flock: nothing is signalled, the children are left alone and the log says so
 sed -i '/^flock -n 9/d' "$T/lock.sh"
 # the caller holds an unrelated flock too (as the build slot does for cargo): it is not this hold and is never signalled
