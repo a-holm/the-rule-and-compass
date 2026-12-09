@@ -2920,3 +2920,272 @@ fn a_resumed_run_reports_the_uninterrupted_convergence_readings() {
     assert!(!resumed.convergence_exact);
     assert_eq!(describe(&resumed), describe(&full), "the search itself is unchanged");
 }
+
+/// #1019: a chunk with `wall_budget` of `seconds` and the chunk's other settings.
+fn walled(base: &Config, seconds: f64, reserve: Option<f64>, interim: bool) -> Config {
+    Config {
+        wall_budget: Some(rcsr::wall_budget::WallBudget::starting_now(seconds, reserve)),
+        interim_chunk: interim,
+        ..base.clone()
+    }
+}
+
+/// #1019: a zero budget is used up by the preparation alone, so the chunk runs
+/// one generation, saves and says so.
+#[test]
+fn a_used_up_wall_budget_runs_one_generation_and_says_so() {
+    let (train, test) = (sample(240), sample(80));
+    let out = search::run_resumable(&walled(&config(11), 0.0, None, false), &train, &test, None, 0, |_| {})
+        .expect("run");
+    assert_eq!(out.stop_reason, "time_budget");
+    assert_eq!(out.generations, 1);
+    assert!(out.wall.process_clock_stop && out.wall.exceeded_in_prep && !out.wall.final_deferred);
+    assert_eq!(out.wall.budget_clock(), Some("process"));
+    assert!(!out.interim, "without --interim-chunk the chunk reports in full");
+    assert_eq!(out.test_errors.len(), out.archive.items.len());
+}
+
+/// #1019: a budget that does not fire leaves the run, its checkpoint and the
+/// report fields as they are without the flag.
+#[test]
+fn a_wall_budget_that_never_fires_changes_nothing() {
+    let (train, test) = (sample(240), sample(80));
+    let base = config(11);
+    let plain = search::run(&base, &train, &test);
+    let mut text: Option<String> = None;
+    let big = search::run_resumable(&walled(&base, 1.0e9, Some(0.0), true), &train, &test, None, 0, |cp| {
+        text = Some(cp.to_text())
+    })
+    .expect("run");
+    assert_eq!(big.stop_reason, "generations");
+    assert_eq!(big.wall, Default::default());
+    assert_eq!(big.wall.budget_clock(), None);
+    assert!(!big.interim);
+    assert_same_report(&plain, &big, "wall budget that never fires");
+    assert_eq!(text.expect("checkpoint"), checkpoint_text(&base, &train, &test));
+}
+
+/// #1019: the first of the two budgets that fires stops the chunk, and only a
+/// stop by the wall budget reports the process clock.
+#[test]
+fn the_first_budget_to_fire_stops_the_chunk() {
+    let (train, test) = (sample(240), sample(80));
+    let wall_first = Config { time_budget: Some(1.0e9), ..walled(&config(11), 0.0, None, false) };
+    let out = search::run_resumable(&wall_first, &train, &test, None, 0, |_| {}).expect("run");
+    assert_eq!((out.stop_reason, out.generations, out.wall.budget_clock()), ("time_budget", 1, Some("process")));
+    let time_first = Config { time_budget: Some(0.0), ..walled(&config(11), 1.0e9, None, false) };
+    let out = search::run_resumable(&time_first, &train, &test, None, 0, |_| {}).expect("run");
+    assert_eq!((out.stop_reason, out.generations, out.wall.budget_clock()), ("time_budget", 1, None));
+}
+
+/// #1019: a wall-budget interim chunk saves the bytes a time-budget interim
+/// chunk saves: the budget is not search state.
+#[test]
+fn a_wall_budget_chunk_saves_the_state_of_a_time_budget_chunk() {
+    let (train, test) = (sample(240), sample(80));
+    let save = |cfg: Config| {
+        let mut text: Option<String> = None;
+        let out = search::run_resumable(&cfg, &train, &test, None, 0, |cp| text = Some(cp.to_text())).expect("run");
+        assert!(out.interim);
+        text.expect("checkpoint")
+    };
+    let by_wall = save(walled(&config(11), 0.0, None, true));
+    let by_time = save(Config { time_budget: Some(0.0), interim_chunk: true, ..config(11) });
+    let hash_line = |t: &str| t.lines().find(|l| l.starts_with("config_hash ")).expect("hash").to_string();
+    let without_budget = |t: &str| {
+        t.lines()
+            .filter(|l| !l.starts_with("config time_budget ") && !l.starts_with("config_hash "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(without_budget(&by_wall), without_budget(&by_time));
+    assert_eq!(hash_line(&by_wall), hash_line(&checkpoint_text(&config(11), &train, &test)));
+    assert!(!by_wall.contains("wall_budget") && !by_wall.contains("final_reserve"));
+}
+
+/// #1019: a chunk that reaches the generation limit with less than the reserve
+/// left saves the state and writes no report; the resume at the limit writes
+/// the report an uninterrupted run writes, bit for bit.
+fn deferred_refit_matches_the_uninterrupted_run(base: &Config, train: &Sample, test: &Sample) {
+    let uninterrupted = search::run(base, train, test);
+    let uninterrupted_text = checkpoint_text(base, train, test);
+
+    let mut saved: Option<String> = None;
+    let first = search::run_resumable(&walled(base, 1.0e9, Some(2.0e9), true), train, test, None, 0, |cp| {
+        saved = Some(cp.to_text())
+    })
+    .expect("deferring chunk");
+    assert_eq!(first.stop_reason, "generations");
+    assert_eq!(first.generations, base.generations);
+    assert!(first.interim && first.wall.final_deferred && !first.wall.process_clock_stop);
+    assert!(first.test_errors.is_empty(), "a deferred chunk scores no test rows");
+    let cp = Checkpoint::from_text(&saved.expect("exit checkpoint")).expect("parse");
+    assert!(cp.final_archive.is_none(), "a deferred chunk holds no reported archive");
+
+    let mut text: Option<String> = None;
+    let last = search::run_resumable(&walled(base, 1.0e9, Some(2.0e9), true), train, test, Some(cp), 0, |cp| {
+        text = Some(cp.to_text())
+    })
+    .expect("finalizing chunk");
+    assert_eq!(last.generations, base.generations);
+    assert!(!last.interim && !last.wall.final_deferred, "a process that runs no generation finalizes");
+    assert_same_report(&uninterrupted, &last, "deferred refit against uninterrupted");
+    assert_eq!(text.expect("checkpoint"), uninterrupted_text, "exit checkpoint bytes");
+}
+
+#[test]
+fn final_reserve_defers_the_refit() {
+    let (train, test) = (sample(240), sample(80));
+    for seed in [11u32, 12] {
+        let squared = Config { metric: rcsr::metrics::Metric::Squared, ..config(seed) };
+        deferred_refit_matches_the_uninterrupted_run(&squared, &train, &test);
+        deferred_refit_matches_the_uninterrupted_run(&pnl_config(seed, 5.0, &train), &train, &test);
+    }
+}
+
+/// #1019: with the reserve met, a chunk that reaches the limit reports in full.
+#[test]
+fn a_reserve_that_fits_finalizes_at_the_limit() {
+    let (train, test) = (sample(240), sample(80));
+    let out = search::run_resumable(&walled(&config(11), 1.0e9, Some(1.0), true), &train, &test, None, 0, |_| {})
+        .expect("run");
+    assert_eq!(out.stop_reason, "generations");
+    assert!(!out.interim && !out.wall.final_deferred);
+    assert_eq!(out.test_errors.len(), out.archive.items.len());
+}
+
+/// #1019: a chunk deferred on the device leaves the state of the plain run.
+#[cfg(feature = "cuda")]
+#[test]
+fn final_reserve_defers_the_refit_on_the_device() {
+    if !rcsr::backend::probe().available() {
+        rcsr::backend::skip_without_device("no usable GPU; skipping the device deferred refit");
+        return;
+    }
+    let (train, test) = (sample(240), sample(80));
+    let mut base = Config { generations: 6, metric: rcsr::metrics::Metric::Squared, ..config(17) };
+    base.gpu = true;
+    base.dispatch = rcsr::dispatch::DispatchMode::Device;
+    deferred_refit_matches_the_uninterrupted_run(&base, &train, &test);
+}
+
+/// Text of a file inside a chunk directory.
+fn read_in(dir: &std::path::Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// #1019 through the CLI: `--wall-budget 0` stops after one generation and the
+/// short run.json carries the process-clock fields; the dev log run_end too.
+#[test]
+fn wall_budget_bounds_the_process_with_slow_prep() {
+    let scratch = Scratch::new("wall-budget-prep");
+    let csv = scratch.join("d.csv");
+    std::fs::write(&csv, line_csv(60)).expect("csv");
+    let csv = csv.to_str().expect("utf-8").to_string();
+    let dir = scratch.join("run");
+    std::fs::create_dir(&dir).unwrap();
+    let mut args = chunk_args(&csv, &["--wall-budget", "0", "--interim-chunk"]);
+    args.retain(|a| a != "--no-dev-log");
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let out = rcsr_in(&dir, &refs);
+    assert!(out.status.success(), "{:?}", out);
+    let run = read_in(&dir, "run.json");
+    for key in [
+        "\"interim\":true",
+        "\"stop_reason\":\"time_budget\"",
+        "\"budget_clock\":\"process\"",
+        "\"wall_budget_exceeded_in_prep\":true",
+        "\"final_deferred\":false",
+        "\"generations_run\":1",
+    ] {
+        assert!(run.contains(key), "run.json lacks {key}: {run}");
+    }
+    let log = read_in(&dir, "rcsr.dev.ndjson");
+    let run_end = log.lines().find(|l| l.contains("\"event\":\"run_end\"")).expect("run_end");
+    assert!(run_end.contains("\"budget_clock\":\"process\""), "{run_end}");
+    assert!(run_end.contains("\"wall_budget_exceeded_in_prep\":true"), "{run_end}");
+    assert!(!run_end.contains("final_deferred"), "{run_end}");
+}
+
+/// #1019 through the CLI: the deferred chunk writes the short document with
+/// `final_deferred`, the resume at the limit reports exactly what a resume at
+/// the limit after a plain run reports, and the checkpoint is the plain one.
+#[test]
+fn final_reserve_defers_the_refit_through_the_cli() {
+    let scratch = Scratch::new("final-reserve-cli");
+    let csv = scratch.join("d.csv");
+    std::fs::write(&csv, line_csv(60)).expect("csv");
+    let csv = csv.to_str().expect("utf-8").to_string();
+    let (a, b) = (scratch.join("deferred"), scratch.join("plain"));
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    let flags: &[&'static str] = &["--interim-chunk", "--wall-budget", "1000000000", "--final-reserve", "2000000000"];
+
+    let mut args = chunk_args(&csv, &["--run-manifest", "m.json"]);
+    args.retain(|a| a != "--no-dev-log");
+    args.extend(flags.iter().map(|s| s.to_string()));
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let out = rcsr_in(&a, &refs);
+    assert!(out.status.success(), "{:?}", out);
+    let log = read_in(&a, "rcsr.dev.ndjson");
+    let run_end = log.lines().find(|l| l.contains("\"event\":\"run_end\"")).expect("run_end");
+    assert!(run_end.contains("\"final_deferred\":true") && run_end.contains("\"interim\":true"), "{run_end}");
+    assert!(!run_end.contains("budget_clock"), "{run_end}");
+    assert!(read_in(&a, "m.json").contains("\"interim\":true"), "the manifest of a deferred chunk is interim");
+    let vm = rcsr_in(&a, &["verify-manifest", "m.json"]);
+    assert_eq!(vm.status.code(), Some(2), "{:?}", vm);
+    let short = read_in(&a, "run.json");
+    for key in ["\"interim\":true", "\"stop_reason\":\"generations\"", "\"final_deferred\":true", "\"budget_clock\":null", "\"generations_run\":8"] {
+        assert!(short.contains(key), "deferred run.json lacks {key}: {short}");
+    }
+    assert!(!short.contains("\"pareto\""), "a deferred chunk writes no report");
+    assert!(!read_in(&a, "ck.rcsr").contains("\nfinal "), "a deferred checkpoint holds no reported archive");
+
+    let mut resume: Vec<&'static str> = vec!["--resume", "ck.rcsr"];
+    resume.extend(flags);
+    let out = run_chunk(&a, &csv, &resume);
+    assert!(out.status.success(), "{:?}", out);
+
+    assert!(run_chunk(&b, &csv, &[]).status.success());
+    assert!(run_chunk(&b, &csv, &["--resume", "ck.rcsr"]).status.success());
+
+    let (full, plain) = (read_in(&a, "run.json"), read_in(&b, "run.json"));
+    assert!(full.contains("\"pareto\":["), "the resume at the limit reports in full");
+    assert!(full.contains("\"final_deferred\":false") && !full.contains("\"interim\""));
+    assert_eq!(without_timing(&full), without_timing(&plain), "run.json");
+    assert_eq!(read_in(&a, "ck.rcsr"), read_in(&b, "ck.rcsr"), "exit checkpoint");
+}
+
+/// #1019: the flag needs a checkpoint file, the reserve needs the flag and an
+/// interim chunk, and a resume takes the budget only from its own command line.
+#[test]
+fn wall_budget_flags_are_checked_and_not_inherited() {
+    let scratch = Scratch::new("wall-budget-usage");
+    let csv = scratch.join("d.csv");
+    std::fs::write(&csv, line_csv(60)).expect("csv");
+    let csv = csv.to_str().expect("utf-8").to_string();
+    let dir = scratch.join("run");
+    std::fs::create_dir(&dir).unwrap();
+    let base = ["--data", csv.as_str(), "--target", "y", "--vars", "x", "--cpu"];
+    let cases: [(Vec<&str>, &str); 4] = [
+        (vec!["--wall-budget", "5"], "--wall-budget requires --save"),
+        (vec!["--wall-budget", "5", "--final-reserve", "2", "--save", "ck.rcsr"], "--final-reserve requires"),
+        (vec!["--final-reserve", "2", "--interim-chunk", "--time-budget", "5", "--save", "ck.rcsr"], "--final-reserve requires"),
+        (vec!["--wall-budget", "-1", "--save", "ck.rcsr"], "--wall-budget"),
+    ];
+    for (extra, message) in cases {
+        let args: Vec<&str> = base.iter().copied().chain(extra.iter().copied()).collect();
+        let out = rcsr_in(&dir, &args);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {:?}", out);
+        assert!(String::from_utf8_lossy(&out.stderr).contains(message), "{extra:?}: {:?}", out);
+        assert!(!dir.join("ck.rcsr").exists(), "{extra:?} wrote a checkpoint");
+    }
+
+    let out = run_chunk(&dir, &csv, &["--wall-budget", "0"]);
+    assert!(out.status.success(), "{:?}", out);
+    assert!(read_in(&dir, "run.json").contains("\"stop_reason\":\"time_budget\""));
+    let out = run_chunk(&dir, &csv, &["--resume", "ck.rcsr"]);
+    assert!(out.status.success(), "{:?}", out);
+    let run = read_in(&dir, "run.json");
+    assert!(run.contains("\"stop_reason\":\"generations\"") && run.contains("\"budget_clock\":null"), "{run}");
+}

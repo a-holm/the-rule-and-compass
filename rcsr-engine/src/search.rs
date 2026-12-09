@@ -360,6 +360,9 @@ pub struct Config {
     pub fit_accept: FitAccept,
     /// Wall-clock budget in seconds; `None` means no limit.
     pub time_budget: Option<f64>,
+    /// #1019: the stop and the final-refit reserve on the process clock.
+    /// Execution setting: not saved, not hashed.
+    pub wall_budget: Option<crate::wall_budget::WallBudget>,
     /// #855: a chunk that stops on `time_budget` saves its search state and
     /// skips the end-of-run report. Execution setting: not saved, not hashed.
     pub interim_chunk: bool,
@@ -862,6 +865,7 @@ impl Default for Config {
             fit_thresholds: false,
             fit_accept: FitAccept::Always,
             time_budget: None,
+            wall_budget: None,
             interim_chunk: false,
             patience: 40,
             predictor_samples: None,
@@ -7405,10 +7409,14 @@ pub struct Outcome {
     /// #1117: the `--fit-accept fitness` decisions of this process, by path;
     /// `None` under `always`.
     pub fit_accept: Option<FitAcceptReport>,
-    /// #855: the run stopped on `time_budget` under `--interim-chunk`. The
+    /// #855: the run stopped on `time_budget` under `--interim-chunk`, or
+    /// #1019 reached the generation limit with too little wall budget left
+    /// for the final refit (`wall.final_deferred`). The
     /// search state is saved; `archive` is the search archive at the last
     /// generation, `test_errors` is empty and no end-of-run report ran.
     pub interim: bool,
+    /// #1019: what the process-clock budget did in this chunk.
+    pub wall: crate::wall_budget::WallReport,
     /// #1348: the `convergence` readings continue every generation of the run.
     /// False only for a resume from a checkpoint that predates the saved tracker.
     pub convergence_exact: bool,
@@ -8328,6 +8336,12 @@ fn run_postfix_search(
         "generations"
     };
 
+    let gens_at_entry = gens_done;
+    let mut wall = crate::wall_budget::WallReport {
+        exceeded_in_prep: cfg.wall_budget.map_or(false, |w| w.exceeded_in_prep()),
+        ..Default::default()
+    };
+    let mut last_ckpt_s = 0.0f64;
     for gen in gens_done..cfg.generations {
         // A checkpoint saved after an early stop stays stopped even when the
         // generation budget is raised, exactly like the owned-tree loop.
@@ -8335,6 +8349,7 @@ fn run_postfix_search(
             break;
         }
         gens_done = gen + 1;
+        let gen_wall_mark = std::time::Instant::now();
         // #211: development-log clock and counters. `None` without --dev-log, so
         // this loop is the one it always was.
         let mut dev_mark = cfg.dev_log.is_some().then(std::time::Instant::now);
@@ -8457,9 +8472,19 @@ fn run_postfix_search(
         // #256: a time-budget stop is not convergence and not terminal. The
         // generation completes (progress event, bookkeeping, checkpoint) and
         // the loop ends after it.
-        let budget_hit = cfg
-            .time_budget
-            .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
+        // #1019: the process-clock budget stops the loop the same way.
+        let wall_hit = cfg.wall_budget.map_or(false, |w| {
+            w.stops_at(
+                gen_wall_mark.elapsed().as_secs_f64(),
+                last_ckpt_s,
+                gen + 1 == cfg.generations,
+                cfg.interim_chunk && on_checkpoint.is_some(),
+            )
+        });
+        let budget_hit = wall_hit
+            || cfg
+                .time_budget
+                .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
 
         let convergence = progress_stats.observe(gens_done, gen_best, &archive);
         if let Some(report) = &cfg.progress {
@@ -8618,7 +8643,8 @@ fn run_postfix_search(
                 &progress_stats, // #1348
             );
             emit(&mut on_checkpoint, &cp);
-            io_stage_total += io_mark.elapsed().as_secs_f64();
+            last_ckpt_s = io_mark.elapsed().as_secs_f64();
+            io_stage_total += last_ckpt_s;
         }
 
         pool = next;
@@ -8627,6 +8653,7 @@ fn run_postfix_search(
         }
         if budget_hit {
             stop_reason = "time_budget"; // #211
+            wall.process_clock_stop = wall_hit;
             break;
         }
     }
@@ -8649,7 +8676,17 @@ fn run_postfix_search(
     // #256: the exit checkpoint is emitted after the exact f64 rebuild so it
     // carries the archive the run reports.
     // #855: an interim chunk saves the search state and skips the report.
-    let interim = cfg.interim_chunk && stop_reason == "time_budget" && on_checkpoint.is_some();
+    // #1019: a chunk that reaches the generation limit with too little wall
+    // budget left for the final refit also ends as an interim chunk. A process
+    // that ran no generation always finalizes, so a resume at the limit ends.
+    wall.final_deferred = cfg.interim_chunk
+        && on_checkpoint.is_some()
+        && stop_reason == "generations"
+        && gens_done > gens_at_entry
+        && cfg.wall_budget.map_or(false, |w| w.defers_final());
+    let interim = cfg.interim_chunk
+        && (stop_reason == "time_budget" || wall.final_deferred)
+        && on_checkpoint.is_some();
     let mut io_final_s = 0.0f64;
     let io_mark = std::time::Instant::now();
     let pending_cp: Option<Checkpoint> = if on_checkpoint.is_some() {
@@ -8811,6 +8848,7 @@ fn run_postfix_search(
         candidates_evaluated: candidates,
         fixed_position_fallback,
         interim,
+        wall,
         fit_accept: fit_accept_report(cfg, &run_fit),
         books: None, // #1082: the flat path carries no book signature
     })
@@ -9626,6 +9664,12 @@ fn run_search(
     } else {
         "generations"
     };
+    let gens_at_entry = gens_done;
+    let mut wall = crate::wall_budget::WallReport {
+        exceeded_in_prep: cfg.wall_budget.map_or(false, |w| w.exceeded_in_prep()),
+        ..Default::default()
+    };
+    let mut last_ckpt_s = 0.0f64;
 
     // #284: everything before the first generation is an exclusive host window:
     // evaluator construction, initial population, seeded solutions and the
@@ -9651,6 +9695,7 @@ fn run_search(
         let mut dev_rec: Option<crate::devlog::GenRecord> = None; // #1022: reported after the restart step
         for gen in gens_done..cfg.generations {
             gens_done = gen + 1;
+            let gen_wall_mark = std::time::Instant::now();
 
             // #211: development-log scaffolding. With no log attached `dev_mark`
             // is `None`, the counter block is `None`, and every `dev_lap` below
@@ -10115,9 +10160,19 @@ fn run_search(
             // #256: a time-budget stop is not convergence and not terminal.
             // The generation finishes (progress event, bookkeeping, migration,
             // checkpoint) and the loop ends after it.
-            let budget_hit = cfg
-                .time_budget
-                .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
+            // #1019: the process-clock budget stops the loop the same way.
+            let wall_hit = cfg.wall_budget.map_or(false, |w| {
+                w.stops_at(
+                    gen_wall_mark.elapsed().as_secs_f64(),
+                    last_ckpt_s,
+                    gen + 1 == cfg.generations,
+                    cfg.interim_chunk && on_checkpoint.is_some(),
+                )
+            });
+            let budget_hit = wall_hit
+                || cfg
+                    .time_budget
+                    .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
 
             // #18: convergence is a pure reading of the archive; O(front size).
             let convergence = progress_stats.observe(gens_done, gen_best, &archive);
@@ -10296,11 +10351,13 @@ fn run_search(
                     &progress_stats, // #1348
                 );
                 emit(&mut on_checkpoint, &cp);
-                io_stage_total += io_mark.elapsed().as_secs_f64();
+                last_ckpt_s = io_mark.elapsed().as_secs_f64();
+                io_stage_total += last_ckpt_s;
             }
 
             if budget_hit {
                 stop_reason = "time_budget"; // #211
+                wall.process_clock_stop = wall_hit;
                 break;
             }
         }
@@ -10328,7 +10385,17 @@ fn run_search(
     }
 
     // #855: an interim chunk saves the search state and skips the report.
-    let interim = cfg.interim_chunk && stop_reason == "time_budget" && on_checkpoint.is_some();
+    // #1019: a chunk that reaches the generation limit with too little wall
+    // budget left for the final refit also ends as an interim chunk. A process
+    // that ran no generation always finalizes, so a resume at the limit ends.
+    wall.final_deferred = cfg.interim_chunk
+        && on_checkpoint.is_some()
+        && stop_reason == "generations"
+        && gens_done > gens_at_entry
+        && cfg.wall_budget.map_or(false, |w| w.defers_final());
+    let interim = cfg.interim_chunk
+        && (stop_reason == "time_budget" || wall.final_deferred)
+        && on_checkpoint.is_some();
 
     // Capture the exit state before the final full-data archive rebuild: the
     // saved search archive is the one at the last completed generation. It is
@@ -10584,6 +10651,7 @@ fn run_search(
         candidates_evaluated: candidates,
         fixed_position_fallback,
         interim,
+        wall,
         convergence_exact,
         fit_accept: fit_accept_report(cfg, &run_fit),
         books: book_counts(&islands, cfg), // #1082
