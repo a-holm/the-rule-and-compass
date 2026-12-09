@@ -3182,6 +3182,47 @@ fn final_reserve_defers_the_refit() {
     }
 }
 
+/// #1450 with #1019: chunks stopped by `--wall-budget`, a deferred final refit and the resume at
+/// the limit report the whole run in `search.fit_accept` and `search.books`, and every saved
+/// checkpoint carries the running totals.
+#[test]
+fn wall_budget_chunks_carry_fit_accept_and_books_across_resumes() {
+    let (train, test) = (sample(240), sample(80));
+    for seed in [11u32, 12] {
+        let bases = [
+            ("squared", fit_accept_config(seed)),
+            ("pnl", Config { fit_accept: search::FitAccept::Fitness, ..pnl_config(seed, 5.0, &train) }),
+        ];
+        for (name, base) in bases {
+            let straight = search::run(&base, &train, &test);
+            let mut saved: Option<Checkpoint> = None;
+            for k in 1..=2usize {
+                let mut text: Option<String> = None;
+                let out = search::run_resumable(&walled(&base, 0.0, None, true), &train, &test, saved.take(), 0, |cp| {
+                    text = Some(cp.to_text())
+                })
+                .expect("wall-budget chunk");
+                assert_eq!((out.stop_reason, out.generations, out.interim), ("time_budget", k, true), "{name} seed {seed}");
+                let text = text.expect("checkpoint");
+                assert_eq!(fit_accept_lines(&text).len(), 1, "{name} seed {seed} chunk {k}: the running totals are saved");
+                saved = Some(Checkpoint::from_text(&text).expect("parse"));
+            }
+            let mut text: Option<String> = None;
+            let deferred = search::run_resumable(&walled(&base, 1.0e9, Some(2.0e9), true), &train, &test, saved.take(), 0, |cp| {
+                text = Some(cp.to_text())
+            })
+            .expect("deferring chunk");
+            assert!(deferred.interim && deferred.wall.final_deferred, "{name} seed {seed}");
+            let cp = Checkpoint::from_text(&text.expect("checkpoint")).expect("parse");
+            let last = search::run_resumable(&walled(&base, 1.0e9, Some(2.0e9), true), &train, &test, Some(cp), 0, |_| {})
+                .expect("finalizing chunk");
+            assert!(!last.interim, "{name} seed {seed}");
+            assert_eq!(last.fit_accept, straight.fit_accept, "{name} seed {seed}: fit_accept across wall-budget chunks");
+            assert_eq!(last.books, straight.books, "{name} seed {seed}: books across wall-budget chunks");
+        }
+    }
+}
+
 /// #1019: with the reserve met, a chunk that reaches the limit reports in full.
 #[test]
 fn a_reserve_that_fits_finalizes_at_the_limit() {
