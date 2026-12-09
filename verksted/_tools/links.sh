@@ -14,10 +14,11 @@ case "${1:-}" in
   *) usage >&2; exit 2 ;;
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
+try_machine MACHINE_SCRIPTS
 crate=$VERKSTED/_tools/verksted-check
 jobs=$(machine_key BUILD_JOBS) || exit 2
 build=(bash -c "cd '$crate' && CARGO_BUILD_JOBS=$jobs timeout 600 cargo build --release")
-if [ -x "$B" ]; then "$B" "${build[@]}"; else "${build[@]}"; fi
+if [ -x "${B:-}" ]; then "$B" "${build[@]}"; else "${build[@]}"; fi
 rc=$?
 if [ "$rc" -eq 0 ]; then
   bin=$crate/target/release/verksted-check

@@ -6,6 +6,9 @@
 # The build directory and .git are ignored: transcripts buffer and do not show liveness.
 # Writes: nothing.
 set -u
+case "${1:-}" in
+  -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
+esac
 minutes=45
 interval=300
 once=0

@@ -44,6 +44,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$pr" in ''|*[!0-9]*) bad_usage "a pull request number is required" ;; esac
+need_machine GATES
 checks=$((lints + build + goldens + walk))
 if [ "$done_" -eq 1 ]; then
   [ "$checks" -eq 0 ] && [ "$tip" -eq 0 ] || bad_usage "--done takes no check option"

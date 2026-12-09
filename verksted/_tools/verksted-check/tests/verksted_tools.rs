@@ -480,14 +480,14 @@ fn idle_needs_every_thread_blocked_and_nothing_moving() {
     assert!(!idle(&[], &[]));
 }
 
-/// Every script test starts with a synthetic machine.md that holds the four keys lib.sh reads.
+/// Every script test starts with a synthetic machine.md that holds the four keys need_machine reads.
 #[test]
 fn script_tests_start_with_a_synthetic_machine_profile() {
     let scratch = Scratch::new("profile");
     let log = scratch.path().join("env.log");
     let lib = tools_dir().join("lib.sh");
     let script = format!(
-        "source '{}'; printf '%s\\n%s\\n%s\\n%s\\n%s\\n' \"$VLOCAL\" \"$GATES\" \"$OC\" \"$SANITIZER\" \"$CUDA_ARCH\"",
+        "source '{}'; need_machine GATES MACHINE_SCRIPTS SANITIZER CUDA_ARCH; printf '%s\\n%s\\n%s\\n%s\\n%s\\n' \"$VLOCAL\" \"$GATES\" \"$OC\" \"$SANITIZER\" \"$CUDA_ARCH\"",
         lib.display()
     );
     assert_eq!(run_bash(&["-c", &script], &log, &FAST), None);

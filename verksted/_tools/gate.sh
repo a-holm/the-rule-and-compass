@@ -24,6 +24,7 @@ fi
 W=$1
 T=$2
 C=$(crate_dir "$W") || { echo "gate: no single engine crate under $W" >&2; exit 2; }
+need_machine GATES MACHINE_SCRIPTS CUDA_ARCH
 D=${RCSR_GATE_DIR:-$GATES}
 jobs=$(machine_key BUILD_JOBS) || exit 2
 if [ ! -d "$D" ]; then

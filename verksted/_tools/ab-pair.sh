@@ -65,6 +65,7 @@ for b in "$bin_a" "$bin_b"; do
   [ -f "$b" ] && [ -x "$b" ] || die "not an executable file: $b"
   case $b in */target/*) echo "ab-pair: warning: $b is under a target/ dir; pin it with bin-pin.sh first" >&2 ;; esac
 done
+need_machine GATES MACHINE_SCRIPTS
 need_gates
 dir=$G/ab-$label
 log=$G/ab-$label.log

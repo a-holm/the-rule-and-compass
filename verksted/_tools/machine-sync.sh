@@ -21,6 +21,7 @@ case "${1:-}" in
   *) usage >&2; exit 2 ;;
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
+need_machine MACHINE_SCRIPTS
 
 holders() {
   find /proc/[0-9]*/fd -maxdepth 1 \( -lname "$LOCKFILE" -o -lname "$SLOTDIR/slot*.lock" \) -printf '%h\n' 2>/dev/null |

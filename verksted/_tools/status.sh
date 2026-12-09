@@ -31,6 +31,7 @@ while [ $# -gt 0 ]; do
 done
 case $section in all | git | agents | machine) ;; *) usage >&2; exit 2 ;; esac
 want() { [ "$section" = all ] || [ "$section" = "$1" ]; }
+if want machine; then need_machine MACHINE_SCRIPTS; fi
 
 # pid and command of every process holding a file whose link target matches the glob.
 fd_holders() {
