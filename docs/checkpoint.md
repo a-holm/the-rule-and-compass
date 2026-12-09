@@ -24,7 +24,9 @@ rcsr --data examples/line.csv --target y --vars x \
 | `--save-every <N>` | generation interval for `--save` (default `25`, requires `--save`). A checkpoint is also written when 15 minutes of wall time have passed since the last one (#256; `RCSR_CHECKPOINT_INTERVAL_S` overrides the 900 s). |
 | `--resume <file>` | continue from a checkpoint, refusing a data or backend mismatch |
 | `--allow-backend-change` | permit a CPU↔GPU resume, recorded on stderr and in the run manifest |
-| `--interim-chunk` | #855: a chunk that stops on `--time-budget` saves its state and skips the end-of-run report. Needs `--save` and `--time-budget`. See [Interim chunks](#interim-chunks) |
+| `--interim-chunk` | #855: a chunk that stops on `--time-budget` or `--wall-budget` saves its state and skips the end-of-run report. Needs `--save` and one of the two budgets. See [Interim chunks](#interim-chunks) |
+| `--wall-budget <s>` | #1019: stop on the process clock, which starts before the data table is read. Needs `--save`. See [Wall budget](#wall-budget) |
+| `--final-reserve <s>` | #1019: with `--interim-chunk` and `--wall-budget`: defer the final refit of a chunk that reaches the generation limit with less than `<s>` of the wall budget left. See [Wall budget](#wall-budget) |
 
 A checkpoint is written at a **generation boundary**, after the generation's
 evolution, migration and island restarts have all completed. The final write on
@@ -58,13 +60,28 @@ When a chunk stops on `--time-budget` under `--interim-chunk`:
 
 - The checkpoint is written with the search state and no `final` archive.
 - The exact finalist refit, prune, test scoring, baselines, diagnostics, gates, QD refit and the report do not run.
-- `--json-out` receives a short document: `tool`, `version`, `interim` (`true`), `backend`, `backend_reason`, `device`, `threads`, `seed`, `stop_reason` (`time_budget`), `generations_run`, `elapsed_seconds`, `timing`, `gpu` and `checkpoint`. It has no `pareto` array.
+- `--json-out` receives a short document: `tool`, `version`, `interim` (`true`), `backend`, `backend_reason`, `device`, `threads`, `seed`, `stop_reason` (`time_budget`, or `generations` for a chunk deferred by `--final-reserve`), `budget_clock`, `wall_budget_exceeded_in_prep`, `final_deferred`, `generations_run`, `elapsed_seconds`, `timing`, `gpu` and `checkpoint`. It has no `pareto` array.
 - The development log `run_end` and the run manifest carry `interim true`. Its archive fields describe the search archive, not a reported front.
 - `rcsr walkforward --from-run`, `--front` and every other reader of a result file refuse the short document by name (exit 2 for `--from-run`). `rcsr verify-manifest` refuses an interim manifest with exit 2.
 
 A chunk that stops for another reason (`generations`, `patience`, `solved`, `front_stable`) is the last one in fact and writes the full report. The flag is an execution setting: it is not saved and not part of the config hash.
 
 The last chunk is run without the flag. Its checkpoint, archive and `run.json` equal those of the same chunks run without the flag, apart from timing fields. `tests/checkpoint.rs` pins the checkpoint bytes and the report across interim chunks, plain chunks and one uninterrupted run.
+
+### Wall budget
+
+`--time-budget` counts from the start of the search loop, after the table load and the preparation. `--wall-budget <s>` counts from the process clock, which starts before the data table is read, so loading and preparation are inside it. It needs `--save` (exit 2 without it).
+
+- At each generation boundary the chunk stops when the elapsed wall, plus the wall of the generation that just ended, plus the wall of the last checkpoint write (0 before the first write), reaches the budget.
+- The stop reason is `time_budget`, so a runner that keys on it keeps working. `budget_clock` is `process` for a stop by the wall budget and `null` otherwise. When `--time-budget` is also given, the first budget that fires stops the chunk.
+- A chunk always runs at least one generation. When the preparation alone used the whole budget, `wall_budget_exceeded_in_prep` is `true`.
+- With `--interim-chunk`, a wall-budget stop saves the state and skips the report, as a time-budget stop does.
+- `--final-reserve <s>` (needs `--interim-chunk` and `--wall-budget`, exit 2 without them): a chunk that ran at least one generation and reaches the generation limit with less than `<s>` of the wall budget left saves the state and writes no report. Its `run.json` is the short document with `stop_reason` `generations`, `interim` `true` and `final_deferred` `true`. The next `--resume` at the limit runs the finalist refit, baselines, diagnostics and the report. A process that runs no generation always finalizes, so a runner can pass the same flags to every chunk.
+- At the last generation, when the reserve fits in what is left, the chunk finalizes even if the predictive stop would fire.
+- Both flags are execution settings: not saved, not part of the config hash. A `--resume` takes them only from its own command line.
+- The dev log `run_end` carries `budget_clock`, `wall_budget_exceeded_in_prep` and `final_deferred` when they are set.
+
+`tests/checkpoint.rs` pins these rules: `a_used_up_wall_budget_runs_one_generation_and_says_so`, `the_first_budget_to_fire_stops_the_chunk`, `a_wall_budget_that_never_fires_changes_nothing`, `a_wall_budget_chunk_saves_the_state_of_a_time_budget_chunk`, `final_reserve_defers_the_refit` (checkpoint bytes and report equal to one uninterrupted run), `a_reserve_that_fits_finalizes_at_the_limit`, `wall_budget_bounds_the_process_with_slow_prep`, `final_reserve_defers_the_refit_through_the_cli` and `wall_budget_flags_are_checked_and_not_inherited`. The stop rule itself is unit-tested in `src/wall_budget.rs`.
 
 ### Cost of a chunked run
 

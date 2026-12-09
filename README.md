@@ -516,7 +516,7 @@ atomically instead of streaming it. See
   (`start`, `progress`…, `solution`…, `done`) for long runs.
 * **Deterministic**: the same `--seed` gives the same answer, and the seed is
   echoed in the output.
-* **Bounded time**: `--time-budget <seconds>` guarantees the process returns. `--interim-chunk` skips the end-of-run report of a chunk that stops on it ([docs/checkpoint.md](docs/checkpoint.md#interim-chunks)). A chunked run totals its search seconds in `search.cumulative` of `run.json`; `elapsed_seconds` stays the last process ([cost of a chunked run](docs/checkpoint.md#cost-of-a-chunked-run)).
+* **Bounded time**: `--time-budget <seconds>` guarantees the process returns. `--interim-chunk` skips the end-of-run report of a chunk that stops on it ([docs/checkpoint.md](docs/checkpoint.md#interim-chunks)). `--wall-budget <seconds>` stops on the process clock, which includes the table load and the preparation, and `--final-reserve <seconds>` defers the final refit of a chunk that reaches the generation limit with too little wall budget left ([docs/checkpoint.md](docs/checkpoint.md#wall-budget)). A chunked run totals its search seconds in `search.cumulative` of `run.json`; `elapsed_seconds` stays the last process ([cost of a chunked run](docs/checkpoint.md#cost-of-a-chunked-run)).
 * **stdin**: `--data -` reads the table from standard input.
 * **Bounded memory**: `--max-memory 2GB` refuses an input whose estimated
   footprint would exceed the budget, with exit 3 and a fix, instead of being
@@ -737,7 +737,7 @@ rcsr --data <file|-> --target <col> [--vars a,b,..]
      [--patience N]
      [--gpu] [--gpu-memory size] [--dispatch auto|device] [--calibration anchors|probe|PATH] [--no-gpu|--cpu] [--qd] [--qd-cells N] [--qd-cell-cap N]
      [--qd-cvt] [--qd-policy] [--qd-uniform] [--qd-random] [--qd-descriptor moments|book]
-     [--time-budget seconds] [--interim-chunk] [--save file] [--save-every N] [--resume file]
+     [--time-budget seconds] [--wall-budget seconds] [--final-reserve seconds] [--interim-chunk] [--save file] [--save-every N] [--resume file]
      [--allow-backend-change] [--allow-build-change] [--run-manifest file] [--json-out file]
      [--select-rule validation_objective|robust|occam] [--select-blocks K|intervals] [--select-se Z] [--select-block-len L] [--select-delta D] [--select-min-entries E] [--select-require-edge]
      [--reselect checkpoint] [--reselect-run run.json]

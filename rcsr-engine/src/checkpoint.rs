@@ -2048,6 +2048,7 @@ fn build_config(fields: &BTreeMap<String, String>) -> Result<Config, String> {
         fit_irls, // #611
         fit_report: false,
         time_budget,
+        wall_budget: None,
         interim_chunk: false,
         predictor_samples,
         fit_samples, // #85
