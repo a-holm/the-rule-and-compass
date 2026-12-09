@@ -17,7 +17,7 @@
 #   list          print each step with its done time or `pending`
 #   <step>...     run these steps; a done step is skipped, FORCE=1 reruns it; a protected step dies
 #                 unless SEALED=1
-# Holds: rl_gpu (test lock, Xid-checked, reaped by lock-run.sh), rl_cpu (build slot), rl_chunks (resumable search).
+# Holds: rl_gpu (test lock, Xid-checked, reaped by lock-run.sh), rl_cpu (build slot; queues again each time the slot gives up with exit 75, one run.log line per requeue), rl_chunks (resumable search).
 # After a rl_gpu command ends, lock-run.sh ends by pid every process it left holding the test lock; it acts only on a flock
 # its own process holds. A runbook that takes the lock without runlib.sh runs `bash lock-run.sh "$LOCKFILE" <command...>` inside the lock script.
 # The budget of rl_chunks counts the `[time] wall=` of each hold, never the wait for the lock.
@@ -29,6 +29,7 @@
 RL_TIME=${RL_TIME:-/usr/bin/time}
 RL_LOCK_RUN=${RL_LOCK_RUN:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lock-run.sh}
 RL_TIMEF='[time] wall=%e s user=%U s sys=%S s maxrss=%M KB rc=%x'
+need_machine MACHINE_SCRIPTS
 mkdir -p "$RUN/done"
 
 rl_log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a "$RUN/run.log" >&2; }
@@ -81,11 +82,18 @@ rl_gpu() {
 }
 
 rl_cpu() {
-  local name=$1 to=$2
+  local name=$1 to=$2 log off rc
   case "$to" in ''|*[!0-9]*) rl_die "rl_cpu $name: timeout must be whole seconds, got '$to'" ;; esac
   rl_hold cpu "$@"
   shift 3
-  "$B" "$RL_TIME" -f "$RL_TIMEF" timeout -k "$KILL_AFTER" "$to" "$@" >> "$RUN/$name.log" 2>&1
+  log=$RUN/$name.log
+  while :; do
+    off=$(stat -c %s "$log" 2> /dev/null || echo 0)
+    "$B" "$RL_TIME" -f "$RL_TIMEF" timeout -k "$KILL_AFTER" "$to" "$@" >> "$log" 2>&1
+    rc=$?
+    [ "$rc" -eq 75 ] && [ "$(tail -c +$((off + 1)) "$log" | tail -n 1)" = "[build-slot] gave up waiting" ] || return "$rc"
+    rl_log "cpu $name: slot wait gave up (75), queued again"
+  done
 }
 
 # Whole seconds, rounded up, of the last `[time] wall=` line after the first $2 such lines.

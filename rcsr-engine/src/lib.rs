@@ -122,6 +122,7 @@ pub mod gate_search; // #1182: gate search between two frozen branches (--gate-s
 pub mod trading; // #263: exact long/flat P&L, Sharpe and log-growth objective
 pub mod trading_gpu; // #304/#305: fused long-only P&L, exact threshold and shared mask
 pub mod units;
+pub mod wall_budget; // #1019: --wall-budget, a stop on the process clock
 pub mod walkforward;
 pub mod wf_protocol; // #264: economics, block inference and nulls for the walk-forward report
 pub mod trials; // #926: campaign trial accounting and paired run comparison

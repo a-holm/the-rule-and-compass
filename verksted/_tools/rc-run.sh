@@ -47,6 +47,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -gt 0 ] || refuse "no command after --"
+need_machine GATES MACHINE_SCRIPTS
+[ "$cuda" -eq 0 ] || need_machine CUDA_ARCH
 
 case "$mode" in
   build) runner=$B; lock=0; default_s=1500 ;;

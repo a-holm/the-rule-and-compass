@@ -19,6 +19,7 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
 [ $# -ge 4 ] || { usage >&2; exit 2; }
+need_machine GATES SANITIZER
 wt=$1 id=$2 tag=$3
 shift 3
 target=

@@ -19,6 +19,7 @@ case ${1:-} in
   *) usage >&2; exit 2 ;;
 esac
 
+need_machine MACHINE_SCRIPTS
 min=$(machine_key DISK_MIN_FREE) || exit 2
 vol=$(machine_key BUILD_VOLUME) || exit 2
 slots=$(machine_key BUILD_SLOTS) || exit 2

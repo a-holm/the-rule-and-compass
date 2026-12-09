@@ -61,6 +61,7 @@ case "$kind" in
   verifier) template=brief-verifier.md; w=$WT/verifier-$pr; branch="none (the PR head)"
     [ -z "$slug" ] || branch=issue/$issue-$slug ;;
 esac
+try_machine GATES
 out=$(
   echo "You are not resumed automatically; block in your own turn until everything is done."
   echo
@@ -70,7 +71,7 @@ out=$(
   echo "W=$w"
   echo "BRANCH=$branch"
   echo "BASE=$BASE"
-  echo "G=$G"
+  echo "G=${G:-unset (key GATES missing in machine.md)}"
   echo "EPIC=${epic:-none given; read it from the issue metadata, else the default epic of rules-local.md}"
   echo "PR=${pr:-none yet}"
   echo "VERKSTED=$VERKSTED"

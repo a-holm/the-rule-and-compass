@@ -8,7 +8,7 @@
 # Exit: 0 linked; 1 a real local packages directory exists next to a shared one, or a file operation failed; 2 usage;
 #       3 LEAN_PACKAGES is unset, or no shared and no local packages exist (the network commands are printed).
 set -uo pipefail
-LIB_NO_MACHINE=1 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac

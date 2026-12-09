@@ -159,6 +159,33 @@ rb 'rl_cpu c 30 -- echo cpu'; check cpu-rc $? 0
 check cpu-slot "$(wc -l < "$T/slots")" 1
 grep -q xid "$T/run/c.log"; check cpu-noxid $? 1
 
+# rl_cpu queues again when the slot gives up (exit 75 and the give-up line); fake slot plays $T/plan, one line per call
+cat > "$T/slot-plan.sh" <<EOF
+#!/usr/bin/env bash
+echo slot >> "$T/slots"
+n=\$(wc -l < "$T/slots")
+[ "\$n" -le 9 ] || exit 99
+if [ "\$(sed -n "\${n}p" "$T/plan")" = gaveup ]; then echo "[build-slot] gave up waiting" >&2; exit 75; fi
+exec "\$@"
+EOF
+printf '#!/usr/bin/env bash\nshift 2\nexec "$@"\n' > "$T/notime.sh"
+chmod +x "$T/slot-plan.sh" "$T/notime.sh"
+rbp() { rm -f "$T/slots"; rb "$@" RCSR_SLOT_SCRIPT="$T/slot-plan.sh"; }
+printf 'gaveup\ngaveup\nrun\n' > "$T/plan"
+rbp 'rl_cpu q 30 -- echo ran'; check cpu-requeue-rc $? 0
+check cpu-requeue-calls "$(wc -l < "$T/slots")" 3
+check cpu-requeue-lines "$(grep -c 'cpu q: slot wait gave up (75), queued again' "$T/run/run.log")" 2
+grep -q '^ran$' "$T/run/q.log"; check cpu-requeue-ran $? 0
+printf 'run\n' > "$T/plan"
+rbp 'rl_cpu own 30 -- bash -c "exit 75"'; check cpu-own75-rc $? 75
+check cpu-own75-calls "$(wc -l < "$T/slots")" 1
+check cpu-own75-lines "$(grep -c 'cpu own: slot wait gave up' "$T/run/run.log")" 0
+echo '[build-slot] gave up waiting' > "$T/run/stale.log"
+rbp 'rl_cpu stale 30 -- bash -c "exit 75"' RL_TIME="$T/notime.sh"; check cpu-stale75-rc $? 75
+check cpu-stale75-calls "$(wc -l < "$T/slots")" 1
+rbp 'rl_cpu three 30 -- bash -c "exit 3"'; check cpu-exit3-rc $? 3
+check cpu-exit3-calls "$(wc -l < "$T/slots")" 1
+
 # pinned binary
 printf '#!/bin/sh\necho pinned\n' > "$T/bin"; chmod +x "$T/bin"
 (cd "$T" && sha256sum bin | cut -d' ' -f1 > bin.sha256)

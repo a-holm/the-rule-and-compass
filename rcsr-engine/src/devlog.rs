@@ -473,8 +473,8 @@ pub struct BookCounts {
     pub distinct: usize,
     /// Finite members with a book signature.
     pub signed: usize,
-    /// Finite members without one (loaded from a checkpoint written without
-    /// `--same-book-guard`, or scored by a route that reported no totals).
+    /// Finite members without one (scored by a route that reported
+    /// no totals).
     pub unsigned: usize,
     /// Distinct signatures among the signed members of each island.
     pub islands: Vec<usize>,
@@ -931,6 +931,8 @@ pub struct RunEnd {
     /// #855: the run was an interim chunk; the archive fields describe the
     /// search archive, not a reported front.
     pub interim: bool,
+    /// #1019: the process-clock budget of the run; written only when it acted.
+    pub wall_budget: crate::wall_budget::WallReport,
     /// Log bookkeeping: events written, bytes, events dropped by the cap.
     pub events: u64,
     pub bytes: u64,
@@ -1002,7 +1004,13 @@ pub fn run_end_json(r: &RunEnd) -> String {
         r.prune_fits,
         r.prune_accepted,
         num(r.prune_s),
-        if r.interim { "\"interim\":true," } else { "" },
+        format!(
+            "{}{}{}{}",
+            if r.interim { "\"interim\":true," } else { "" },
+            r.wall_budget.budget_clock().map_or(String::new(), |c| format!("\"budget_clock\":\"{}\",", c)),
+            if r.wall_budget.exceeded_in_prep { "\"wall_budget_exceeded_in_prep\":true," } else { "" },
+            if r.wall_budget.final_deferred { "\"final_deferred\":true," } else { "" },
+        ),
         r.events,
         r.bytes,
         r.dropped,
