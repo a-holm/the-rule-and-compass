@@ -19,9 +19,7 @@ open Rcsr.Prim Rcsr.Pareto
 def cellShrink (cap : Nat) (entries : List Mem) : List Mem :=
   dropMid cap entries.length (entries.mergeSort sortLe)
 
-/-- No first test, as at `ad228547`. -/
-def rejectNone (_ : Mem) : Bool := false
-/-- The first test of #1466: a NaN cost. -/
+/-- The first test of `QdCell::insert`: a NaN cost. -/
 def rejectNanCost (e : Mem) : Bool := isNaN e.cost
 
 /-- The entry list after `QdCell::insert(entry, cap)`. The loop uses `cap.max(1)`. -/
@@ -29,7 +27,7 @@ def cellInsertBy (reject : Mem → Bool) (dom near : Mem → Mem → Bool) (cap 
   insertWith reject dom near (max cap 1) (cellShrink (max cap 1))
 
 /-- The entry list as the Rust text has it. -/
-def cellInsert := cellInsertBy rejectNone
+def cellInsert := cellInsertBy rejectNanCost
 
 /-- `QdCell::dominates`. `eps a b` stands for `a.error <= b.error + tol`. A NaN cost takes the last branch. -/
 def cellDom (eps : Mem → Mem → Bool) (a b : Mem) : Bool :=
@@ -66,6 +64,13 @@ theorem cellInsertBy_antichain (h : entries.Pairwise (fun a b => dom a b = false
     ((List.mergeSort_perm l sortLe).symm.pairwise hl (fun hxy => ⟨hxy.2, hxy.1⟩))
 
 end Cell
+
+/-- No entry of a cell built by `QdCell::insert` has a NaN cost. -/
+theorem cellInsert_no_nan_cost (dom near : Mem → Mem → Bool) (cap : Nat) (entries : List Mem) (e : Mem)
+    (h : ∀ m, m ∈ entries → isNaN m.cost = false) (m : Mem) (hm : m ∈ cellInsert dom near cap entries e) :
+    isNaN m.cost = false :=
+  insertWith_forall rejectNanCost dom near _ _ entries e (cellShrink_subset _) (fun m => isNaN m.cost = false) h
+    (fun hr => by simpa [rejectNanCost] using hr) m hm
 
 /-- At one cost, two entries with finite errors that differ in error value or in hash are ordered by `cellDom`:
 one dominates the other. So a cell holds at most one entry per `(cost, error value, hash)`. -/

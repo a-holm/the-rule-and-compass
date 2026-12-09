@@ -1100,6 +1100,8 @@ The hash box has two well-posed readings, and only those are claimed:
    so a fixed member set hashes the same however it arrived
    (`pareto::tests::hash_is_content_equivalent_for_a_fixed_candidate_stream`,
    `pareto::tests::canonicalize_signed_zero_tie_is_order_independent`).
+   `Archive::try_insert_view` and `Archive::admits` refuse a NaN cost (`pareto::tests::try_insert_rejects_a_nan_cost`,
+   `pareto::tests::admits_rejects_a_nan_cost`).
 3. **Not equality to the pre-#122 trajectory.** That comparison is ill-posed,
    not merely unimplemented. The old archive was updated by ε-dominance, which
    is not transitive, and when over capacity `prune` removed

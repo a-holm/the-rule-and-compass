@@ -110,7 +110,7 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn try_insert_view("
 close = "}"
-sha256 = "73c18aef47364ab996567e943749861c8b1c08263e3b5ab4d12d608b62caff36"
+sha256 = "95834fc2e70f5965dd5752ec354aec5b6c4241ef891231ba1f831b94e65fbe89"
 
 [[model.span]]
 role = "modelled"
@@ -124,7 +124,7 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn admits(&self, error: f64, cost: f64) -> bool {"
 close = "}"
-sha256 = "c8993375f1044106da26c21ed1493d38ebcdaf66d4dbb5face6d60d815c6d4a9"
+sha256 = "ae23a04a08838efd562266f5dae6bfcff612e24263b336a9837b04cce4a2929b"
 
 [[model.span]]
 role = "assumption"
@@ -608,7 +608,7 @@ role = "modelled"
 file = "rcsr-engine/src/qd.rs"
 anchor = "fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {"
 close = "}"
-sha256 = "2f1c42a7b10d456e03b00c41346e1152cd0a0867272fbc91f0d45478dbc2cf65"
+sha256 = "7391a41755f5541b7bd57842b2d42bd4bd3260c6005cd183a0c73d6955842e78"
 
 [[model.span]]
 role = "modelled"

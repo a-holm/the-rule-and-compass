@@ -93,6 +93,8 @@ CVT cell count `K` (`2..=512`; `K = 512` is the design size) and
   dropped at the cap. `QdArchive::insert` returns whether the set of entries of
   the cell changed: a candidate that the cap trim removes again returns `false`
   (`qd::tests::insert_return_matches_the_set_change_on_a_seeded_stream`).
+  A candidate whose cost is NaN is never stored and also returns `false`
+  (`qd::tests::a_nan_cost_does_not_enter_a_cell`).
 
 ## Search policy
 
