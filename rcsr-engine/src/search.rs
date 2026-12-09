@@ -14760,7 +14760,7 @@ mod tests {
         plan.budget = live + need / 2;
         let book = cfg.fitness.book();
         let objective = Some(crate::metrics::ScoreObjective::LongPnl);
-        let now = std::time::Instant::now();
+        let now = run_clock();
         let mut g = GpuSearch::new(&s, false, crate::fit::DeviceLoss::Squared, true, None, objective, false, now, &[], None, Some(&plan), book, 2)
             .expect("the resident rows fit the budget");
         let refused = device_check_on(&mut g, &s, &cfg, &trees);
