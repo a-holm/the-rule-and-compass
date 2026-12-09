@@ -149,7 +149,12 @@ impl QdCell {
     /// Insert one candidate; returns whether the set of entries changed. When
     /// the cap trim removes only the candidate and nothing was evicted, the
     /// set is unchanged and the result is `false`.
+    ///
+    /// A NaN cost is never stored and gives `false`.
     fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {
+        if entry.cost.is_nan() {
+            return false;
+        }
         if self.entries.iter().any(|e| Self::dominates(e, &entry)) {
             return false;
         }
@@ -2194,6 +2199,37 @@ mod tests {
                 };
                 assert_eq!(flat(&cell), flat(&reference), "cap {cap}");
             }
+        }
+    }
+
+    /// #1466: a NaN cost does not enter a cell through the archive.
+    #[test]
+    fn a_nan_cost_does_not_enter_a_cell() {
+        for nan in [f64::NAN, -f64::NAN] {
+            let mut q = QdArchive::new(4, 4);
+            let d = Descriptor { usage: 0.5, skew: 0.5 };
+            assert!(q.insert_descriptor(&constant(1.0), 0.5, 1.0, d));
+            assert!(q.insert_descriptor(&constant(2.0), 0.1, 5.0, d));
+            assert!(!q.insert_descriptor(&constant(3.0), 0.05, nan, d));
+            let cell = &q.cells[q.cell_index(d)];
+            let mut costs: Vec<f64> = cell.entries.iter().map(|e| e.cost).collect();
+            costs.sort_by(f64::total_cmp);
+            assert_eq!(costs, [1.0, 5.0]);
+            assert_eq!(q.records, 3, "the rejected candidate is still counted");
+        }
+    }
+
+    /// #1466: the cell itself refuses a NaN cost, for the callers that bypass the archive.
+    #[test]
+    fn a_nan_cost_does_not_enter_a_cell_directly() {
+        for nan in [f64::NAN, -f64::NAN] {
+            let mut cell = filled(&[(1.0, 0.5), (5.0, 0.1)]);
+            let before = keys(&cell);
+            assert!(!cell.insert(cell_entry(nan, 0.05, 99), 4));
+            assert_eq!(keys(&cell), before);
+            let mut empty = QdCell::default();
+            assert!(!empty.insert(cell_entry(nan, 0.05, 99), 4));
+            assert!(empty.entries.is_empty());
         }
     }
 }

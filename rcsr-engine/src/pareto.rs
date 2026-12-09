@@ -81,7 +81,7 @@ impl Archive {
         complexity: usize,
         cost: f64,
     ) {
-        if !error.is_finite() {
+        if !error.is_finite() || cost.is_nan() {
             return;
         }
         for it in &self.items {
@@ -127,8 +127,10 @@ impl Archive {
     /// The postfix generation path calls this before spending a tree rebuild
     /// on a candidate: the archive only ever stores survivors, so the common
     /// case costs two comparisons per front member and no allocation.
+    /// A non-finite error or a NaN cost is never admitted, as in
+    /// [`Archive::try_insert_view`].
     pub fn admits(&self, error: f64, cost: f64) -> bool {
-        if !error.is_finite() {
+        if !error.is_finite() || cost.is_nan() {
             return false;
         }
         !self
@@ -328,6 +330,36 @@ mod tests {
         assert!(!a.admits(f64::NAN, 0.1));
         assert!(a.admits(0.4, 2.0));
     }
+
+    /// #1466: a NaN cost of either sign never enters the archive.
+    #[test]
+    fn try_insert_rejects_a_nan_cost() {
+        for nan in [f64::NAN, -f64::NAN] {
+            let mut a = Archive::new(100);
+            a.try_insert(sol(1.0, 0.5, 1.0));
+            a.try_insert(sol(5.0, 0.1, 2.0));
+            let before = a.hash();
+            a.try_insert(sol(nan, 0.05, 3.0));
+            let costs: Vec<f64> = a.sorted().iter().map(|s| s.cost).collect();
+            assert_eq!(costs, [1.0, 5.0]);
+            assert_eq!(a.hash(), before);
+            let mut empty = Archive::new(100);
+            empty.try_insert(sol(nan, 0.05, 3.0));
+            assert!(empty.sorted().is_empty());
+        }
+    }
+
+    /// #1466: `admits` agrees with the insertion test on a NaN cost.
+    #[test]
+    fn admits_rejects_a_nan_cost() {
+        let mut a = Archive::new(100);
+        a.try_insert(sol(1.0, 0.5, 1.0));
+        a.try_insert(sol(5.0, 0.1, 2.0));
+        assert!(!a.admits(0.05, f64::NAN));
+        assert!(!a.admits(0.05, -f64::NAN));
+        assert!(a.admits(0.05, 6.0));
+    }
+
 
     /// #622: sorting a front that holds a NaN error does not panic and puts it last.
     #[test]

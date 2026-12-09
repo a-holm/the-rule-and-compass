@@ -5988,11 +5988,7 @@ fn promoted_count(pop: usize) -> usize {
 fn select_population(candidates: &mut Vec<Ind>, pop: usize) {
     candidates.sort_by(|a, b| {
         crate::error_order::cmp_error(a.error, b.error)
-            .then(
-                a.complexity
-                    .partial_cmp(&b.complexity)
-                    .unwrap_or(std::cmp::Ordering::Equal),
-            )
+            .then(a.complexity.total_cmp(&b.complexity))
     });
     candidates.truncate(pop);
 }
@@ -11057,6 +11053,42 @@ mod tests {
         assert!(errors[5].is_nan() && errors[6].is_nan());
     }
 
+    /// #1466: a NaN complexity gives the same population order for every input order.
+    #[test]
+    fn select_population_orders_nan_complexity_independent_of_input_order() {
+        let base = vec![
+            pending_ind(1.0, 3.0),
+            pending_ind(1.0, f64::NAN),
+            pending_ind(1.0, 1.0),
+            pending_ind(1.0, 2.0),
+            pending_ind(1.0, -f64::NAN),
+            pending_ind(1.0, 0.5),
+            pending_ind(1.0, 4.0),
+        ];
+        let mut reference: Option<Vec<(u64, u64)>> = None;
+        for shift in 0..base.len() {
+            for reversed in [false, true] {
+                let mut v = base.clone();
+                v.rotate_left(shift);
+                if reversed {
+                    v.reverse();
+                }
+                select_population(&mut v, 7);
+                let key = error_key(&v);
+                match &reference {
+                    None => reference = Some(key),
+                    Some(r) => assert_eq!(&key, r, "shift {shift} reversed {reversed}"),
+                }
+            }
+        }
+        let finite: Vec<f64> = reference
+            .expect("at least one order")
+            .iter()
+            .map(|&(_, bits)| f64::from_bits(bits))
+            .filter(|c| !c.is_nan())
+            .collect();
+        assert_eq!(finite, [0.5, 1.0, 2.0, 3.0, 4.0]);
+    }
 
     /// #587: simple non-finite trees no longer win tournaments against complex
     /// finite ones.
