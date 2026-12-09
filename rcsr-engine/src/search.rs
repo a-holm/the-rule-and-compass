@@ -1320,6 +1320,9 @@ impl Ind {
 /// evaluator.
 #[cfg(feature = "cuda")]
 struct GpuSearch {
+    /// #1080: the device book check of the run. Declared before `ev`: it
+    /// frees device memory of the context of `ev`, so it must drop first.
+    device_check: DeviceCheckState,
     ev: crate::gpu::GpuEvaluator,
     /// #265: the fixed fit subsample, its own device context (f32 rows, f64
     /// twin, weights) and the row hash. `None` fits on the rows of `ev`.
@@ -1672,6 +1675,7 @@ impl GpuSearch {
                     None
                 };
                 Ok(GpuSearch {
+                    device_check: DeviceCheckState::Unset,
                     ev,
                     fit_sub,
                     pool: None,
@@ -2196,18 +2200,130 @@ impl GpuSearch {
             self.ledger.record_eval_check(check);
             return None;
         }
-        let submit_start = std::time::Instant::now();
-        let jobs: Vec<(usize, Node)> = full
-            .iter()
-            .map(|&(i, j)| (0, islands[i][j].tree.clone()))
-            .collect();
-        let ticket = self
-            .fallback
-            .as_ref()
-            .expect("a GPU search owns its fallback pool")
-            .submit_checked(jobs, data, cfg);
-        check.pool_s = submit_start.elapsed().as_secs_f64();
-        Some(PendingCheck { full, ticket, check })
+        let device_start = std::time::Instant::now();
+        let (full, device) = self.device_check_slots(islands, full, data, cfg, generation);
+        check.device_s = device_start.elapsed().as_secs_f64();
+        check.device_settled = device.len() as u64;
+        let ticket = (!full.is_empty()).then(|| {
+            let submit_start = std::time::Instant::now();
+            let jobs: Vec<(usize, Node)> = full
+                .iter()
+                .map(|&(i, j)| (0, islands[i][j].tree.clone()))
+                .collect();
+            let ticket = self
+                .fallback
+                .as_ref()
+                .expect("a GPU search owns its fallback pool")
+                .submit_checked(jobs, data, cfg);
+            check.pool_s = submit_start.elapsed().as_secs_f64();
+            ticket
+        });
+        Some(PendingCheck { full, ticket, device, check })
+    }
+
+    /// #1080: settle on the device what it can of the slots that need a full
+    /// pass; the rest stay in the returned list for the pool. A settled slot
+    /// gets what the pool pass gives: `+inf` for a certainly non-finite row,
+    /// else the CPU book priced from the exact planes (the device decisions
+    /// with each undecided row resolved by `expr::eval`). A slot without a
+    /// check program or with more undecided rows than the list holds stays in
+    /// the list, and so does every slot of a run whose check is off. The check
+    /// is decided once per run, at the first slot that reaches it; a refusal
+    /// counts once in `nonfinite_device_refused`.
+    fn device_check_slots(
+        &mut self,
+        islands: &[Vec<Ind>],
+        full: Vec<(usize, usize)>,
+        data: &EvalSample,
+        cfg: &Config,
+        generation: usize,
+    ) -> (Vec<(usize, usize)>, Vec<DeviceSettled>) {
+        use crate::flat_bound::rows::{SlotState, Thresholds, CHECK_SLOT_CAP};
+        let Some(book) = cfg.fitness.book() else {
+            return (full, Vec::new());
+        };
+        let train = data.sample;
+        let key = (self.rows_version, train as *const Sample as usize, train.x.len());
+        if matches!(self.device_check, DeviceCheckState::Unset) {
+            let planned = self.memory_plan.as_ref().map_or(true, |p| p.check_route == crate::memory::StageRoute::Device);
+            let fits = planned && self.tile_stream.is_none() && train.len() == self.ev.rows();
+            let cols = data.cols.as_ref().filter(|c| !c.is_empty() && fits);
+            self.device_check = DeviceCheckState::Off;
+            if let Some(cols) = cols.filter(|_| device_check_rule(train, cfg, self.pool_is_gradual())) {
+                // SAFETY: the check lives in `self.device_check`, which drops before `self.ev`.
+                match unsafe { self.ev.device_check(cols, CHECK_WORD_CAP) } {
+                    Ok(rows) => self.device_check = DeviceCheckState::On { key, rows },
+                    Err(e) if cfg.gpu_notes => eprintln!("# gpu: the device book check is off: {e}"),
+                    Err(_) => {}
+                }
+            }
+            if matches!(self.device_check, DeviceCheckState::Off) {
+                self.stats.entry(generation).or_default().nonfinite_device_refused += 1;
+            }
+        }
+        let DeviceCheckState::On { key: uploaded, rows } = &mut self.device_check else {
+            return (full, Vec::new());
+        };
+        let Some(t) = Thresholds::new(book.threshold(), book.band()).filter(|_| *uploaded == key) else {
+            return (full, Vec::new());
+        };
+        let mut pool = Vec::new();
+        let (mut slots, mut programs) = (Vec::new(), Vec::new());
+        for &(i, j) in &full {
+            match rows.compile(&islands[i][j].tree).filter(|p| p.len() <= CHECK_WORD_CAP) {
+                Some(p) => {
+                    slots.push((i, j));
+                    programs.push(p);
+                }
+                None => pool.push((i, j)),
+            }
+        }
+        let mut settled = Vec::new();
+        let mut undecided = 0usize;
+        let mut failed = None;
+        let mut start = 0;
+        while start < slots.len() {
+            let (mut end, mut words) = (start, 0usize);
+            while end < slots.len() && end - start < CHECK_SLOT_CAP && words + programs[end].len() <= CHECK_WORD_CAP {
+                words += programs[end].len();
+                end += 1;
+            }
+            let device = match rows.check_batch(&programs[start..end], t) {
+                Ok(device) => device,
+                Err(e) => {
+                    failed = Some(e);
+                    pool.extend_from_slice(&slots[start..]);
+                    break;
+                }
+            };
+            for (&(i, j), d) in slots[start..end].iter().zip(device) {
+                let tree = &islands[i][j].tree;
+                let s = rows.settle(d, t, |row| crate::expr::eval(tree, &train.x[row]));
+                match s.state {
+                    SlotState::Inf => settled.push(((i, j), f64::INFINITY, None)),
+                    SlotState::Settled => match book.regret_shape_signed_planes(&s.enter, &s.stay) {
+                        Some((error, _, sig)) => settled.push(((i, j), error, sig)),
+                        None => pool.push((i, j)),
+                    },
+                    SlotState::Unsettled => {
+                        undecided += 1;
+                        pool.push((i, j));
+                    }
+                }
+            }
+            start = end;
+        }
+        let stats = self.stats.entry(generation).or_default();
+        stats.nonfinite_device += settled.len();
+        stats.nonfinite_device_undecided += undecided;
+        if let Some(e) = failed {
+            stats.nonfinite_device_refused += 1;
+            if cfg.gpu_notes {
+                eprintln!("# gpu: the device book check is off: {e}");
+            }
+            self.device_check = DeviceCheckState::Off;
+        }
+        (pool, settled)
     }
 
     /// #1082: the book signature of each of the `n` candidates of the last
@@ -2250,26 +2366,35 @@ impl GpuSearch {
     /// scores. `pool_s` counts the host time spent submitting and waiting, not
     /// the time the passes ran beside other work.
     fn check_end(&mut self, islands: &mut [Vec<Ind>], pending: PendingCheck, generation: usize) {
-        let PendingCheck { full, ticket, mut check } = pending;
-        let wait_start = std::time::Instant::now();
-        let (errors, books, seconds, work) = self
-            .fallback
-            .as_ref()
-            .expect("a GPU search owns its fallback pool")
-            .finish_signed(ticket);
-        check.pool_s += wait_start.elapsed().as_secs_f64();
-        check.early_rows = work.early_rows;
+        let PendingCheck { full, ticket, device, mut check } = pending;
         let stats = self.stats.entry(generation).or_default();
-        stats.nonfinite_early += work.early as usize;
-        stats.nonfinite_no_book += work.no_book as usize;
-        for ((&(i, j), e), book) in full.iter().zip(errors).zip(books) {
+        for ((i, j), e, book) in device {
             stats.nonfinite_cpu_finite += e.is_finite() as usize;
             check.finite += e.is_finite() as u64;
             islands[i][j].set_scored(e, book);
             islands[i][j].confirm_inf(Some(self.rows_version));
         }
-        stats.nonfinite_seconds += seconds;
-        self.ledger.record_eval_fallback(full.len() as u64, seconds);
+        if let Some(ticket) = ticket {
+            let wait_start = std::time::Instant::now();
+            let (errors, books, seconds, work) = self
+                .fallback
+                .as_ref()
+                .expect("a GPU search owns its fallback pool")
+                .finish_signed(ticket);
+            check.pool_s += wait_start.elapsed().as_secs_f64();
+            check.early_rows = work.early_rows;
+            let stats = self.stats.entry(generation).or_default();
+            stats.nonfinite_early += work.early as usize;
+            stats.nonfinite_no_book += work.no_book as usize;
+            for ((&(i, j), e), book) in full.iter().zip(errors).zip(books) {
+                stats.nonfinite_cpu_finite += e.is_finite() as usize;
+                check.finite += e.is_finite() as u64;
+                islands[i][j].set_scored(e, book);
+                islands[i][j].confirm_inf(Some(self.rows_version));
+            }
+            stats.nonfinite_seconds += seconds;
+            self.ledger.record_eval_fallback(full.len() as u64, seconds);
+        }
         self.ledger.record_eval_check(check);
     }
 
@@ -2730,6 +2855,9 @@ fit_fallback_bounded: self.fit_fallback_bounded,
             nonfinite_no_book: batch.map(|b| b.nonfinite_no_book).unwrap_or(0),
             nonfinite_full: batch.map(|b| b.nonfinite_full).unwrap_or(0),
             nonfinite_cpu_finite: batch.map(|b| b.nonfinite_cpu_finite).unwrap_or(0),
+            nonfinite_device: batch.map(|b| b.nonfinite_device).unwrap_or(0),
+            nonfinite_device_undecided: batch.map(|b| b.nonfinite_device_undecided).unwrap_or(0),
+            nonfinite_device_refused: batch.map(|b| b.nonfinite_device_refused).unwrap_or(0),
             nonfinite_seconds: batch.map(|b| b.nonfinite_seconds).unwrap_or(0.0),
             fit_host_s: self.fit_host_ms / 1000.0,
             fit_fallback_s: self.fit_fallback_ms / 1000.0,
@@ -3383,8 +3511,31 @@ impl FallbackPool {
 #[cfg(feature = "cuda")]
 struct PendingCheck {
     full: Vec<(usize, usize)>,
-    ticket: FallbackTicket,
+    /// `None` when the device check settled every slot.
+    ticket: Option<FallbackTicket>,
+    /// #1080: the slots the device check settled, with the value and book
+    /// signature the pool pass would give.
+    device: Vec<DeviceSettled>,
     check: crate::gpu_stats::EvalCheckLedger,
+}
+
+/// #1080: a slot, its error and its book signature.
+#[cfg(feature = "cuda")]
+type DeviceSettled = ((usize, usize), f64, Option<crate::trading::BookSig>);
+
+/// #1080: program words of one device check call.
+#[cfg(feature = "cuda")]
+const CHECK_WORD_CAP: usize = crate::flat_bound::rows::CHECK_SLOT_CAP * 512;
+
+/// #1080: the device book check of a GPU search.
+#[cfg(feature = "cuda")]
+enum DeviceCheckState {
+    /// Decided at the first check slot that needs a full pass.
+    Unset,
+    /// Off for the run: every slot takes the pool pass.
+    Off,
+    /// The exact columns of the sample with this key are on the device.
+    On { key: CheckPiecesKey, rows: crate::check_rows_gpu::DeviceCheck },
 }
 
 /// #958: exact CPU fallback fits submitted to the pool and not yet collected,
@@ -4488,7 +4639,7 @@ pub fn device_plan_for(cfg: &Config, train: &Sample) -> Option<crate::memory::De
         label_sign,
         pnl_book: long_pnl,
         pnl_block_ids: cfg.fitness.book().is_some_and(|b| b.blocks() > crate::trading::FITNESS_MAX_BLOCKS),
-        check_exact: false,
+        check_exact: device_check_book(train, cfg),
     };
     let caps = crate::memory::DeviceCaps::from_env(cfg.gpu_memory);
     Some(crate::memory::device_plan(&workload, &info, &caps))
@@ -4830,6 +4981,35 @@ fn flat_bound_rule(train: &Sample, cfg: &Config, threads_gradual: bool) -> Optio
         && book.min_trades() >= 1
         && threads_gradual)
     .then(|| book.threshold())
+}
+
+/// #1080: whether the run's book lets the device check settle a slot: a
+/// single unweighted sample and a book over every row whose value is a function
+/// of the enter and stay planes of a finite prediction (no regime mask, no
+/// position layer, a band in score units), with a hold the device scorer takes
+/// and finite thresholds. Any other book takes the pool pass.
+#[cfg(any(feature = "cuda", test))]
+fn device_check_book(train: &Sample, cfg: &Config) -> bool {
+    cfg.fitness.book().is_some_and(|book| {
+        !train.is_multi()
+            && !train.is_empty()
+            && train.w.is_empty()
+            && train.x.len() == train.len()
+            && book.len() == train.len()
+            && book.masked_rows() == 0
+            && !book.has_layer()
+            && book.band_units() == crate::trading::BandUnits::Score
+            && book.min_hold() <= crate::trading::FITNESS_DEVICE_MAX_HOLD
+            && crate::flat_bound::rows::Thresholds::new(book.threshold(), book.band()).is_some()
+    })
+}
+
+/// #1080: [`device_check_book`] and IEEE underflow on the calling thread and
+/// every pool worker: the row intervals bound the CPU value only when no
+/// thread flushes subnormals, as for the host flat bound (#895).
+#[cfg(any(feature = "cuda", test))]
+fn device_check_rule(train: &Sample, cfg: &Config, threads_gradual: bool) -> bool {
+    device_check_book(train, cfg) && threads_gradual
 }
 
 /// #896: work the early-exit passes of a check batch did.
@@ -7214,6 +7394,13 @@ pub struct GpuGenStats {
     pub nonfinite_full: usize,
     /// #589: of the full passes, the ones whose CPU score is finite.
     pub nonfinite_cpu_finite: usize,
+    /// #1080: of `nonfinite_full`, the slots the device check settled
+    /// without a pool pass, those it sent back to the pool with more
+    /// undecided rows than its list holds, and the refusals of the check
+    /// (at most one per run).
+    pub nonfinite_device: usize,
+    pub nonfinite_device_undecided: usize,
+    pub nonfinite_device_refused: usize,
     /// #589: wall seconds of the full CPU passes.
     pub nonfinite_seconds: f64,
 }
@@ -7961,6 +8148,10 @@ pub struct GpuSnapshot {
     pub nonfinite_no_book: usize,
     pub nonfinite_full: usize,
     pub nonfinite_cpu_finite: usize,
+    /// #1080: device check counters of the generation.
+    pub nonfinite_device: usize,
+    pub nonfinite_device_undecided: usize,
+    pub nonfinite_device_refused: usize,
     pub nonfinite_seconds: f64,
     /// #256: host-clock wall of the fit stage windows (device call, gate, write-back, join wait for CPU fallbacks). Fallbacks that run on pool workers beside the device call are not part of it.
     pub fit_host_s: f64,
@@ -8006,6 +8197,9 @@ impl GpuSnapshot {
             nonfinite_no_book: self.nonfinite_no_book,
             nonfinite_full: self.nonfinite_full,
             nonfinite_cpu_finite: self.nonfinite_cpu_finite,
+            nonfinite_device: self.nonfinite_device,
+            nonfinite_device_undecided: self.nonfinite_device_undecided,
+            nonfinite_device_refused: self.nonfinite_device_refused,
             nonfinite_seconds: self.nonfinite_seconds,
             fit_host_s: (self.fit_host_s - earlier.fit_host_s).max(0.0),
             fit_fallback_s: (self.fit_fallback_s - earlier.fit_fallback_s).max(0.0),
@@ -8161,6 +8355,9 @@ fn dev_generation(
         nonfinite_no_book: g.nonfinite_no_book,
         nonfinite_full: g.nonfinite_full,
         nonfinite_cpu_finite: g.nonfinite_cpu_finite,
+        nonfinite_device: g.nonfinite_device,
+        nonfinite_device_undecided: g.nonfinite_device_undecided,
+        nonfinite_device_refused: g.nonfinite_device_refused,
         nonfinite_seconds: g.nonfinite_seconds,
     });
     // #256: the GPU fit stage runs inside the evaluator window (and, with
@@ -8421,6 +8618,9 @@ fn run_postfix_search(
             nonfinite_no_book: 0,
             nonfinite_full: 0,
             nonfinite_cpu_finite: 0,
+            nonfinite_device: 0,
+            nonfinite_device_undecided: 0,
+            nonfinite_device_refused: 0,
             nonfinite_seconds: 0.0,
         });
 
@@ -14165,6 +14365,358 @@ mod tests {
         assert_eq!(stats.nonfinite_cpu_finite, 1, "{:?}", stats);
         assert_eq!(stats.nonfinite_constant, 1, "{:?}", stats);
         assert_eq!(stats.nonfinite_full, 1, "{:?}", stats);
+    }
+
+    /// #1080: `n` rows in 8 groups and four columns: the signal, two wide
+    /// uniform ones and one that reaches the `exp` guard on some rows.
+    fn device_check_rows(n: usize) -> (Sample, crate::data::TradingSlice) {
+        let mut r = crate::flat_bound::row_tests::Rng(17);
+        let groups = 8;
+        let per = n / groups;
+        let mut rows = crate::trading::TradingRows::default();
+        let (mut x, mut ret) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for i in 0..n {
+            let g = (i / per).min(groups - 1);
+            rows.group.push(g as u64);
+            rows.time.push(1.6e9 + 900.0 * (i - g * per) as f64);
+            let signal = r.f() - 0.5;
+            let wide = if r.pick(50) == 0 { (r.f() - 0.2) * 900.0 } else { r.f() * 6.0 - 3.0 };
+            x.push(vec![signal, r.f() * 4.0 - 2.0, r.f() * 4.0 - 2.0, wide]);
+            ret.push(0.004 * signal + 0.003 * (r.f() - 0.5));
+        }
+        let s = Sample { x, y: ret.clone(), w: Vec::new(), ys: Vec::new(), pairs: None };
+        (s, crate::data::TradingSlice { rows, ret })
+    }
+
+    /// #1080: the book options of the exactness cases.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum BookOption {
+        None,
+        XsMean,
+        Slippage,
+        TrainMeanCash,
+    }
+
+    fn device_check_book_of(
+        slice: &crate::data::TradingSlice,
+        band: f64,
+        hold: usize,
+        min_trades: usize,
+        blocks: usize,
+        o: BookOption,
+    ) -> crate::trading::FitnessBook {
+        use crate::trading::{BandSpec, BandUnits, CashMode, PnlExcess, TradingSpec};
+        let spec = TradingSpec {
+            cost_bps: 2.0,
+            slippage_bps: if o == BookOption::Slippage { 3.5 } else { 0.0 },
+            cash_mode: if o == BookOption::TrainMeanCash { CashMode::TrainMean } else { CashMode::Constant },
+            pnl_excess: if o == BookOption::XsMean { PnlExcess::XsMean } else { PnlExcess::None },
+            min_trades,
+            band: BandSpec { units: BandUnits::Score, resolved: band, ..BandSpec::score(band) },
+            min_holding: hold,
+            ..Default::default()
+        };
+        crate::trading::FitnessBook::with_blocks(slice, &spec, 900.0, blocks, 1.0).expect("a profitable fixture book")
+    }
+
+    #[cfg(feature = "cuda")]
+    fn device_check_search(s: &Sample, cfg: &Config) -> GpuSearch {
+        // The device scorer refuses a layered book: that search scores squared
+        // error and only its check reads the book.
+        let book = cfg.fitness.book().filter(|b| !b.has_layer());
+        let score = if book.is_some() { crate::metrics::ScoreObjective::LongPnl } else { crate::metrics::ScoreObjective::Squared };
+        GpuSearch::new(
+            s,
+            false,
+            crate::fit::DeviceLoss::Squared,
+            true,
+            None,
+            Some(score),
+            false,
+            std::time::Instant::now(),
+            &[],
+            None,
+            None,
+            book,
+            2,
+        )
+        .expect("a device search")
+    }
+
+    /// #1080: the trees run through the check of a GPU search as status-2
+    /// slots; every slot ends with the error and book signature of
+    /// `score_tree_signed`. Returns the generation counters.
+    #[cfg(feature = "cuda")]
+    fn device_check_run(s: &Sample, book: crate::trading::FitnessBook, trees: &[Node]) -> GpuGenStats {
+        let cfg = device_check_cfg(book);
+        let mut g = device_check_search(s, &cfg);
+        device_check_on(&mut g, s, &cfg, trees)
+    }
+
+    #[cfg(feature = "cuda")]
+    fn device_check_cfg(book: crate::trading::FitnessBook) -> Config {
+        Config {
+            fitness: Fitness::LongPnl(std::sync::Arc::new(book)),
+            gpu: true,
+            dispatch: crate::dispatch::DispatchMode::Device,
+            ..Config::default()
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    fn device_check_on(g: &mut GpuSearch, s: &Sample, cfg: &Config, trees: &[Node]) -> GpuGenStats {
+        let view = EvalSample::new(s, cfg);
+        let mut island: Vec<Ind> = trees
+            .iter()
+            .map(|t| {
+                let mut ind = Ind::evaluated(t.clone(), &view, cfg);
+                ind.error = f64::NAN;
+                ind.book = None;
+                ind
+            })
+            .collect();
+        let slots: Vec<(usize, usize)> = (0..island.len()).map(|j| (0, j)).collect();
+        let mut islands = vec![std::mem::take(&mut island)];
+        g.check_device_nonfinite(&mut islands, &slots, &[], &view, cfg, 0);
+        for (k, ind) in islands[0].iter().enumerate() {
+            let (want, sig) = score_tree_signed(&ind.tree, &view, cfg);
+            assert_eq!(ind.error.to_bits(), want.to_bits(), "tree {k}: {:?}", ind.tree);
+            assert_eq!(ind.book, sig.filter(|_| want.is_finite()), "tree {k}: {:?}", ind.tree);
+        }
+        g.stats.remove(&0).unwrap_or_default()
+    }
+
+    #[cfg(feature = "cuda")]
+    fn device_check_trees(count: usize) -> Vec<Node> {
+        use crate::flat_bound::row_tests::{tree14, Rng};
+        let e = |x: Node| node(Op::Exp, vec![x]);
+        let b = |op, x, y| node(op, vec![x, y]);
+        let mut trees = vec![
+            input(0),
+            b(Op::Mul, constant(0.75), input(0)),
+            node(Op::Gauss, vec![b(Op::Mul, constant(1e6), input(0))]),
+            node(Op::Logistic, vec![b(Op::Sub, input(3), constant(3423.03))]),
+            b(Op::Sub, input(1), input(1)),
+            e(e(input(0))),
+            b(Op::Sub, node(Op::Logistic, vec![b(Op::Sub, e(input(3)), e(input(2)))]), constant(2.0)),
+            b(Op::Sub, constant(0.0), b(Op::Mul, e(input(3)), e(input(3)))),
+            node(Op::Tanh, vec![b(Op::Div, input(0), b(Op::Sub, input(1), input(1)))]),
+            node(Op::If, vec![b(Op::Greater, input(0), constant(0.1)), input(0), constant(-1.0)]),
+            b(Op::Min, input(0), b(Op::Max, input(1), constant(0.2))),
+            b(Op::Sub, node(Op::Logistic, vec![b(Op::Mul, constant(8.0), input(0))]), constant(0.5)),
+            b(Op::Sub, input(0), constant(1e-3)),
+            constant(-1.0),
+        ];
+        let mut r = Rng(0x1080_5eed);
+        let named = trees.len();
+        while trees.len() < named + count {
+            let mut pool = Vec::new();
+            let t = tree14(&mut r, 4, 4, &mut pool);
+            if crate::flat_bound::rows::compile_check_program(&t, 4).is_some() {
+                trees.push(t);
+            }
+        }
+        trees
+    }
+
+    /// #1080: every slot the device check settles for a score-unit band book
+    /// has the bits of `score_tree` and its book signature: band and hold
+    /// pairs, 1, 8 and 48 blocks, three trade floors and the book options
+    /// that change the book data. Prints the settled and undecided counts.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn device_check_settles_the_bits_of_score_tree_for_band_books() {
+        if !crate::gpu::probe().available() {
+            crate::backend::skip_without_device("skipping GPU test: no usable CUDA device");
+            return;
+        }
+        let small = std::env::var_os("RCSR_UNDER_SANITIZER").is_some();
+        let (s, slice) = device_check_rows(if small { 8_192 } else { 90_000 });
+        let trees = device_check_trees(if small { 2 } else { 200 });
+        let mut cases: Vec<((f64, usize), usize, usize, BookOption)> = Vec::new();
+        for pair in [(0.0, 12), (0.0, 24), (0.0, 2), (1e-3, 8)] {
+            for blocks in [1, 8] {
+                for floor in [0, 1, 64] {
+                    cases.push((pair, blocks, floor, BookOption::None));
+                }
+            }
+        }
+        for o in [BookOption::XsMean, BookOption::Slippage, BookOption::TrainMeanCash] {
+            cases.push(((0.0, 12), 8, 1, o));
+        }
+        cases.push(((0.0, 12), 48, 1, BookOption::None));
+        if small {
+            cases.retain(|c| c.0 == (0.0, 12) && c.2 == 1);
+        }
+        let (mut device, mut undecided, mut full) = (0usize, 0usize, 0usize);
+        for ((band, hold), blocks, floor, o) in cases {
+            let st = device_check_run(&s, device_check_book_of(&slice, band, hold, floor, blocks, o), &trees);
+            println!(
+                "band {band} hold {hold} blocks {blocks} min_trades {floor} options {o:?}: device settled {} undecided {} of {} full passes",
+                st.nonfinite_device, st.nonfinite_device_undecided, st.nonfinite_full
+            );
+            assert_eq!(st.nonfinite_device_refused, 0, "{st:?}");
+            assert!(st.nonfinite_device > 0, "band {band} hold {hold} blocks {blocks} {o:?}: {st:?}");
+            device += st.nonfinite_device;
+            undecided += st.nonfinite_device_undecided;
+            full += st.nonfinite_full;
+        }
+        println!("device check: {device} settled, {undecided} undecided, {full} full passes, {} trees per case", trees.len());
+    }
+
+    /// #1080: a refused check allocation turns the device check off for the
+    /// run: the refusal counts once, every slot takes the pool pass with the
+    /// bits of `score_tree`. A run whose plan leaves the check off (the check
+    /// terms do not fit beside the others) stays resident, counts one refusal
+    /// and ends with the archive of the run with the check on.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn device_check_refusal_keeps_the_cpu_path() {
+        if !crate::gpu::probe().available() {
+            crate::backend::skip_without_device("skipping GPU test: no usable CUDA device");
+            return;
+        }
+        let (s, slice) = device_check_rows(8_192);
+        let trees = device_check_trees(8);
+        let cfg = device_check_cfg(device_check_book_of(&slice, 0.0, 12, 1, 8, BookOption::None));
+        let live = device_check_search(&s, &cfg).ev.alloc_report().live_bytes;
+        let need = (s.len() * 4 * 8) as u64;
+        let mut plan = device_plan_for(&cfg, &s).expect("a device plan");
+        plan.budget = live + need / 2;
+        let book = cfg.fitness.book();
+        let objective = Some(crate::metrics::ScoreObjective::LongPnl);
+        let now = std::time::Instant::now();
+        let mut g = GpuSearch::new(&s, false, crate::fit::DeviceLoss::Squared, true, None, objective, false, now, &[], None, Some(&plan), book, 2)
+            .expect("the resident rows fit the budget");
+        let refused = device_check_on(&mut g, &s, &cfg, &trees);
+        println!("refused allocation: {refused:?}");
+        assert_eq!((refused.nonfinite_device, refused.nonfinite_device_refused), (0, 1), "{refused:?}");
+        assert!(refused.nonfinite_full > 0, "{refused:?}");
+        assert_eq!(g.ev.alloc_report().refused_tag, "check_f64");
+        assert!(matches!(g.device_check, DeviceCheckState::Off));
+        if std::env::var_os("RCSR_UNDER_SANITIZER").is_some() {
+            return;
+        }
+
+        let run = |gpu_memory: Option<u64>| {
+            let cfg = Config {
+                generations: 6,
+                islands: 2,
+                pop: 48,
+                seed: 11,
+                gpu_memory,
+                pipeline_depth: 0,
+                ..device_check_cfg(device_check_book_of(&slice, 0.0, 12, 64, 8, BookOption::None))
+            };
+            run_resumable(&cfg, &s, &s, None, 1, |_| {}).expect("search runs")
+        };
+        let floor = Config { pop: 48, islands: 2, ..device_check_cfg(device_check_book_of(&slice, 0.0, 12, 64, 8, BookOption::None)) };
+        let plan = device_plan_for(&floor, &s).expect("a device plan");
+        assert_eq!(plan.check_route, crate::memory::StageRoute::Device);
+        let check = plan.terms.check_f64 + plan.terms.check_bits;
+        let on = run(None);
+        let off = run(Some(plan.required - check / 2));
+        let sum = |o: &Outcome, f: fn(&GpuGenStats) -> usize| o.gpu.as_ref().map_or(0, |g| g.generations.iter().map(f).sum::<usize>());
+        let (on_device, off_device) = (sum(&on, |g| g.nonfinite_device), sum(&off, |g| g.nonfinite_device));
+        let (on_refused, off_refused) = (sum(&on, |g| g.nonfinite_device_refused), sum(&off, |g| g.nonfinite_device_refused));
+        println!("check on: {on_device} settled, {on_refused} refused; plan off: {off_device} settled, {off_refused} refused");
+        assert!(on_device > 0 && on_refused == 0, "{on_device} {on_refused}");
+        assert_eq!((off_device, off_refused), (0, 1));
+        assert_eq!(on.archive.hash(), off.archive.hash());
+    }
+
+    /// #1080: a position layer that ignores the prediction.
+    #[derive(Debug)]
+    struct FixedLayer(Vec<f64>);
+
+    impl crate::trading::PositionLayer for FixedLayer {
+        fn positions(&self, _pred: &[f64]) -> Vec<f64> {
+            self.0.clone()
+        }
+        fn identity(&self) -> String {
+            "fixed positions".to_string()
+        }
+    }
+
+    /// #1080: a masked book, a layered book and an sd-unit book read more of
+    /// a prediction than its planes, so the device check settles none of their
+    /// slots, even for a tree that is non-finite on the masked rows or under
+    /// the layer, and every value is the bits of `score_tree`.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn device_check_settles_nothing_for_masked_layered_and_sd_books() {
+        use crate::trading::{BandSpec, BandUnits, BookMask, FitnessBook, TradingSpec};
+        if !crate::gpu::probe().available() {
+            crate::backend::skip_without_device("skipping GPU test: no usable CUDA device");
+            return;
+        }
+        let (mut s, slice) = device_check_rows(8_192);
+        let off = |i: usize| i >= 2 * INF_PROBE_ROWS && i % 9 == 4;
+        for (i, row) in s.x.iter_mut().enumerate() {
+            row[2] = if off(i) { 0.0 } else { 1.0 + row[2].abs() };
+        }
+        let gap = node(Op::Div, vec![input(0), input(2)]);
+        let trees = vec![gap.clone(), node(Op::Add, vec![gap, constant(0.01)]), input(0)];
+        let on: Vec<bool> = (0..s.len()).map(|i| !off(i)).collect();
+        let spec = TradingSpec { cost_bps: 2.0, min_trades: 1, min_holding: 12, ..Default::default() };
+        let masked = FitnessBook::with_segments(&slice, &spec, 900.0, 1, 1.0, &[], Some(BookMask { on: &on, identity: "every ninth row off" }))
+            .expect("masked book");
+        let plain = TradingSpec { cost_bps: 2.0, min_trades: 1, ..Default::default() };
+        let positions: Vec<f64> = (0..s.len()).map(|i| if i % 5 == 0 { f64::MAX } else { f64::MIN }).collect();
+        let layered = FitnessBook::with_blocks(&slice, &plain, 900.0, 1, 1.0)
+            .and_then(|b| b.with_layer(std::sync::Arc::new(FixedLayer(positions))))
+            .expect("layered book");
+        let sd = TradingSpec {
+            cost_bps: 2.0,
+            min_trades: 1,
+            min_holding: 12,
+            band: BandSpec { units: BandUnits::Sd, multiple: 0.5, resolved: 0.5, ..BandSpec::score(0.5) },
+            ..Default::default()
+        };
+        let sd = FitnessBook::with_blocks(&slice, &sd, 900.0, 1, 1.0).expect("sd book");
+        for (name, book) in [("masked", masked), ("layered", layered), ("sd", sd)] {
+            let st = device_check_run(&s, book, &trees);
+            println!("{name}: {st:?}");
+            assert_eq!(st.nonfinite_device, 0, "{name}: {st:?}");
+            assert_eq!(st.nonfinite_device_refused, 1, "{name}: {st:?}");
+            assert!(st.nonfinite_full > 0, "{name}: {st:?}");
+        }
+    }
+
+    /// #1080: the device check needs IEEE underflow on every thread, and it
+    /// covers only books whose value is a function of the planes.
+    #[test]
+    fn device_check_is_off_without_gradual_underflow() {
+        use crate::trading::{BandSpec, BandUnits, BookMask, FitnessBook, TradingSpec};
+        let (s, slice) = device_check_rows(4_096);
+        let cfg_of = |b: FitnessBook| Config { fitness: Fitness::LongPnl(std::sync::Arc::new(b)), ..Config::default() };
+        let band = device_check_book_of(&slice, 0.0, 12, 500, 8, BookOption::None);
+        let cfg = cfg_of(band);
+        assert!(device_check_rule(&s, &cfg, true));
+        assert!(!device_check_rule(&s, &cfg, false));
+        for o in [BookOption::XsMean, BookOption::Slippage, BookOption::TrainMeanCash] {
+            assert!(device_check_rule(&s, &cfg_of(device_check_book_of(&slice, 0.0, 12, 1, 8, o)), true), "{o:?}");
+        }
+        let on: Vec<bool> = (0..s.len()).map(|i| i % 9 != 4).collect();
+        let spec = TradingSpec { cost_bps: 2.0, min_holding: 12, ..Default::default() };
+        let masked = FitnessBook::with_segments(&slice, &spec, 900.0, 1, 1.0, &[], Some(BookMask { on: &on, identity: "mask" })).unwrap();
+        let layered = FitnessBook::with_blocks(&slice, &TradingSpec { cost_bps: 2.0, ..Default::default() }, 900.0, 1, 1.0)
+            .and_then(|b| b.with_layer(std::sync::Arc::new(FixedLayer(vec![f64::MIN; s.len()]))))
+            .unwrap();
+        let sd = TradingSpec {
+            cost_bps: 2.0,
+            min_holding: 12,
+            band: BandSpec { units: BandUnits::Sd, multiple: 0.5, resolved: 0.5, ..BandSpec::score(0.5) },
+            ..Default::default()
+        };
+        let sd = FitnessBook::with_blocks(&slice, &sd, 900.0, 1, 1.0).unwrap();
+        let long_hold = device_check_book_of(&slice, 0.0, 33, 1, 1, BookOption::None);
+        for (name, book) in [("masked", masked), ("layered", layered), ("sd", sd), ("hold 33", long_hold)] {
+            assert!(!device_check_rule(&s, &cfg_of(book), true), "{name}");
+        }
+        let weighted = Sample { w: vec![1.0; s.len()], ..s.clone() };
+        assert!(!device_check_rule(&weighted, &cfg, true));
+        assert!(!device_check_rule(&s, &Config::default(), true));
     }
 
     /// #971: a book sample whose rows `i % 7 == 3` and the last 24 rows have no fit label,

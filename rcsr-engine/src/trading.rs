@@ -3010,8 +3010,8 @@ impl FitnessBook {
     /// #1080: [`FitnessBook::band_pass`] read from the planes, with the same
     /// automaton, counts and segment, lane and warp tree. A plain book is the
     /// automaton with hold 1 and equal planes. Two kinds of word skip the row
-    /// loop: a flat state with no enter bit stays flat, and a long state past
-    /// its hold with every stay bit set, no run start and one block stays long.
+    /// loop: a flat state with no enter bit stays flat, and a long state with
+    /// every stay bit set, no run start and one block stays long.
     fn planes_pass(&self, enter: &[u32], stay: &[u32], per_block: bool) -> Vec<FitnessTotals> {
         let idx = self.plane_index();
         let nb = if per_block { self.blocks() } else { 1 };
@@ -3039,7 +3039,7 @@ impl FitnessBook {
                     base += count;
                     continue;
                 }
-                if long && held >= hold && s == valid && first == 0 && (!per_block || blk != u8::MAX) {
+                if long && s == valid && first == 0 && (!per_block || blk != u8::MAX) {
                     let b = if per_block { blk as usize } else { 0 };
                     held = held.saturating_add(count);
                     out[b].long_rows += count as u64;

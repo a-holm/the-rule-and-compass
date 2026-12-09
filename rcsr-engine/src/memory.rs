@@ -754,6 +754,9 @@ pub struct DevicePlan {
     pub wave_candidates: usize,
     pub fit_route: StageRoute,
     pub stat_route: StageRoute,
+    /// #1080: the device book check, planned after every other term: off when
+    /// its columns and planes do not fit beside them, never a refusal of the run.
+    pub check_route: StageRoute,
     pub refusal: Option<DeviceRefusal>,
     /// A term hit the `u64` ceiling.
     pub saturated: bool,
@@ -869,13 +872,11 @@ fn plan_core(w: &DeviceWorkload, d: &DeviceInfo, caps: &DeviceCaps) -> DevicePla
     let sum = |parts: &[u64], sat: &mut bool| -> u64 {
         clamp_u64(parts.iter().map(|p| *p as u128).sum::<u128>(), sat)
     };
-    let core = sum(&[data_f32, side_vectors, buffers, check_f64, check_bits], &mut sat);
+    let core = sum(&[data_f32, side_vectors, buffers], &mut sat);
     let core_terms = DeviceTerms {
         data_f32,
         side_vectors,
         buffers,
-        check_f64,
-        check_bits,
         ..DeviceTerms::default()
     };
     let twin_terms = DeviceTerms {
@@ -903,6 +904,7 @@ fn plan_core(w: &DeviceWorkload, d: &DeviceInfo, caps: &DeviceCaps) -> DevicePla
         wave_candidates: 0,
         fit_route: StageRoute::Cpu("not_requested"),
         stat_route: StageRoute::Cpu("not_requested"),
+        check_route: StageRoute::Cpu(if w.check_exact { "device_memory" } else { "not_requested" }),
         refusal: None,
         saturated: false,
     };
@@ -961,6 +963,13 @@ fn plan_core(w: &DeviceWorkload, d: &DeviceInfo, caps: &DeviceCaps) -> DevicePla
                 core_twin,
                 twin_terms,
             );
+        }
+        let with_check = sum(&[plan.required, check_f64, check_bits], &mut sat);
+        if w.check_exact && plan.refusal.is_none() && with_check <= budget {
+            plan.required = with_check;
+            plan.terms.check_f64 = check_f64;
+            plan.terms.check_bits = check_bits;
+            plan.check_route = StageRoute::Device;
         }
         plan.saturated = sat;
         return plan;
@@ -1118,9 +1127,6 @@ impl DevicePlan {
         if t.fit_twin > 0 {
             parts.push(format!("f64 fit twin {}", human(t.fit_twin)));
         }
-        if t.check_f64 > 0 {
-            parts.push(format!("f64 check columns {} + check planes {}", human(t.check_f64), human(t.check_bits)));
-        }
         if t.side_vectors > 0 {
             parts.push(format!("side vectors {}", human(t.side_vectors)));
         }
@@ -1194,7 +1200,7 @@ impl DevicePlan {
             ),
         };
         format!(
-            "{{\"mode\":{},\"budget_bytes\":{},\"budget_source\":{},\"free_bytes\":{},\"total_bytes\":{},\"reserve_bytes\":{},\"cap_bytes\":{},\"required_bytes\":{},\"saturated\":{},\"terms\":{{\"data_f32\":{},\"side_vectors\":{},\"fit_twin\":{},\"buffers\":{},\"stat_wave\":{},\"tile_arena\":{},\"tile_pinned\":{},\"partials\":{},\"check_f64\":{},\"check_bits\":{}}},\"rows\":{},\"vars\":{},\"candidates\":{},\"l2_bytes\":{},\"tile_rows\":{},\"waves\":{},\"wave_candidates\":{},\"fit_route\":{},\"fit_reason\":{},\"stat_route\":{},\"stat_reason\":{},\"refusal\":{},\"observed\":{}}}",
+            "{{\"mode\":{},\"budget_bytes\":{},\"budget_source\":{},\"free_bytes\":{},\"total_bytes\":{},\"reserve_bytes\":{},\"cap_bytes\":{},\"required_bytes\":{},\"saturated\":{},\"terms\":{{\"data_f32\":{},\"side_vectors\":{},\"fit_twin\":{},\"buffers\":{},\"stat_wave\":{},\"tile_arena\":{},\"tile_pinned\":{},\"partials\":{},\"check_f64\":{},\"check_bits\":{}}},\"rows\":{},\"vars\":{},\"candidates\":{},\"l2_bytes\":{},\"tile_rows\":{},\"waves\":{},\"wave_candidates\":{},\"fit_route\":{},\"fit_reason\":{},\"stat_route\":{},\"stat_reason\":{},\"check_route\":{},\"check_reason\":{},\"refusal\":{},\"observed\":{}}}",
             json_str(self.mode.name()),
             self.budget,
             json_str(self.budget_source),
@@ -1225,6 +1231,8 @@ impl DevicePlan {
             json_str(self.fit_route.reason()),
             json_str(self.stat_route.name()),
             json_str(self.stat_route.reason()),
+            json_str(self.check_route.name()),
+            json_str(self.check_route.reason()),
             refusal,
             observed.map(DeviceObserved::to_json).unwrap_or_else(|| "null".to_string())
         )
@@ -1561,19 +1569,31 @@ mod tests {
         assert!(json.contains(&format!("\"check_f64\":{f64_bytes},\"check_bits\":{bits}")), "{json}");
     }
 
+    /// #1080: a check whose columns and planes do not fit beside the planned
+    /// terms is off; the run stays resident, nothing is refused, and an
+    /// explicit device fit keeps its route.
     #[test]
-    fn check_terms_can_refuse_the_run() {
+    fn a_check_that_does_not_fit_is_off_and_the_run_stays_resident() {
         let d = rtx3060(11_353);
-        let base = DeviceWorkload { rows: 1_996_201, pnl_book: true, ..workload(34, 1_000, false) };
-        let w = DeviceWorkload { check_exact: true, ..base };
-        let fits = device_plan(&base, &d, &DeviceCaps::new(None)).required;
-        let caps = DeviceCaps::new(Some(fits + 1));
-        assert!(device_plan(&base, &d, &caps).refusal.is_none());
-        let p = device_plan(&w, &d, &caps);
-        assert!(p.mode != Residency::Resident, "the exact check columns do not fit beside the rows: {:?}", p.mode);
-        assert!(p.terms.check_f64 == 0 || p.refusal.is_some());
-        if let Some(text) = p.refusal_text() {
-            assert!(text.contains("f64 check columns"), "{text}");
+        for device_fit in [false, true] {
+            let base = DeviceWorkload { rows: 1_996_201, pnl_book: true, ..workload(34, 1_000, device_fit) };
+            let w = DeviceWorkload { check_exact: true, ..base };
+            let fits = device_plan(&base, &d, &DeviceCaps::new(None)).required;
+            let caps = DeviceCaps::new(Some(fits + 1));
+            let off = device_plan(&base, &d, &caps);
+            assert!(off.refusal.is_none());
+            let p = device_plan(&w, &d, &caps);
+            assert_eq!(p.mode, Residency::Resident, "device fit {device_fit}");
+            assert_eq!((p.terms.check_f64, p.terms.check_bits), (0, 0), "device fit {device_fit}");
+            assert!(p.refusal.is_none(), "device fit {device_fit}: {:?}", p.refusal);
+            assert_eq!(p.check_route, StageRoute::Cpu("device_memory"), "device fit {device_fit}");
+            assert_eq!((p.required, p.fit_route), (off.required, off.fit_route), "device fit {device_fit}");
+            assert!(p.to_json().contains("\"check_route\":\"cpu\",\"check_reason\":\"device_memory\""), "{}", p.to_json());
+            let roomy = device_plan(&w, &d, &DeviceCaps::new(None));
+            assert_eq!(roomy.check_route, StageRoute::Device, "device fit {device_fit}");
+            assert!(roomy.terms.check_f64 > 0 && roomy.required == off.required + roomy.terms.check_f64 + roomy.terms.check_bits);
         }
+        let none = device_plan(&workload(34, 1_000, false), &d, &DeviceCaps::new(None));
+        assert_eq!(none.check_route, StageRoute::Cpu("not_requested"));
     }
 }

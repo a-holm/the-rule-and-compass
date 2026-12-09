@@ -341,6 +341,11 @@ pub struct GpuGen {
     pub nonfinite_full: usize,
     /// #589: of the full passes, the ones finite on the CPU.
     pub nonfinite_cpu_finite: usize,
+    /// #1080: of `nonfinite_full`, the slots the device check settled, those
+    /// it left undecided, and its refusals (at most one per run).
+    pub nonfinite_device: usize,
+    pub nonfinite_device_undecided: usize,
+    pub nonfinite_device_refused: usize,
     /// #589: wall seconds of the full CPU passes.
     pub nonfinite_seconds: f64,
 }
@@ -349,7 +354,7 @@ impl GpuGen {
     fn json(&self) -> String {
         format!(
             "{{\"batches\":{},\"programs\":{},\"kernel_s\":{},\"wall_s\":{},\"duty\":{},\
-             \"native\":{},\"fallbacks\":{},\"fallback_s\":{},\"fallback_workers\":{},\"nonfinite\":{},\"nonfinite_trade_floor\":{},\"nonfinite_constant\":{},\"nonfinite_bound\":{},\"nonfinite_early\":{},\"nonfinite_no_book\":{},\"nonfinite_full\":{},\"nonfinite_cpu_finite\":{},\"nonfinite_seconds\":{}}}",
+             \"native\":{},\"fallbacks\":{},\"fallback_s\":{},\"fallback_workers\":{},\"nonfinite\":{},\"nonfinite_trade_floor\":{},\"nonfinite_constant\":{},\"nonfinite_bound\":{},\"nonfinite_early\":{},\"nonfinite_no_book\":{},\"nonfinite_full\":{},\"nonfinite_cpu_finite\":{},\"nonfinite_device\":{},\"nonfinite_device_undecided\":{},\"nonfinite_device_refused\":{},\"nonfinite_seconds\":{}}}",
             self.batches,
             self.programs,
             num(self.kernel_s),
@@ -367,6 +372,9 @@ impl GpuGen {
             self.nonfinite_no_book,
             self.nonfinite_full,
             self.nonfinite_cpu_finite,
+            self.nonfinite_device,
+            self.nonfinite_device_undecided,
+            self.nonfinite_device_refused,
             num(self.nonfinite_seconds)
         )
     }
@@ -1323,6 +1331,9 @@ mod tests {
                 nonfinite_no_book: 1,
                 nonfinite_full: 2,
                 nonfinite_cpu_finite: 1,
+                nonfinite_device: 1,
+                nonfinite_device_undecided: 1,
+                nonfinite_device_refused: 0,
                 nonfinite_seconds: 0.002,
             }),
             fit: FitGen {
@@ -1389,6 +1400,9 @@ mod tests {
         assert_eq!(gpu.get("nonfinite_early").and_then(|v| v.as_usize()), Some(2));
         assert_eq!(gpu.get("nonfinite_no_book").and_then(|v| v.as_usize()), Some(1));
         assert_eq!(gpu.get("nonfinite_full").and_then(|v| v.as_usize()), Some(2));
+        assert_eq!(gpu.get("nonfinite_device").and_then(|v| v.as_usize()), Some(1));
+        assert_eq!(gpu.get("nonfinite_device_undecided").and_then(|v| v.as_usize()), Some(1));
+        assert_eq!(gpu.get("nonfinite_device_refused").and_then(|v| v.as_usize()), Some(0));
         assert_eq!(gpu.get("nonfinite_seconds").and_then(|v| v.as_f64()), Some(0.002));
         let fit = parsed.get("fit").unwrap();
         let causes = fit.get("fallback_by_cause").and_then(|v| v.as_obj()).unwrap();
