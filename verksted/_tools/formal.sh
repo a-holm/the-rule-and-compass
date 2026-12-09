@@ -18,6 +18,7 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
 [ $# -eq 2 ] || { usage >&2; exit 2; }
+need_machine GATES MACHINE_SCRIPTS
 W=$1
 T=$2
 C=$(crate_dir "$W") || { echo "formal: no single engine crate under $W" >&2; exit 2; }

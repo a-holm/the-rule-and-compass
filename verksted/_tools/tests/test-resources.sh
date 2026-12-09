@@ -30,7 +30,7 @@ partial() { { printf -- "$libkeys"; printf -- "$1"; } > "$T/local/machine.md"; }
 run() { bash "$S" "$@" > "$T/out" 2> "$T/err"; echo $?; }
 
 check no-machine-md-rc "$(run)" 2
-check no-machine-md-names-key "$(grep -c 'key GATES missing' "$T/err")" 1
+check no-machine-md-names-key "$(grep -c 'key DISK_MIN_FREE missing' "$T/err")" 1
 
 partial '- BUILD_VOLUME: /vol\n- BUILD_SLOTS: 3\n'
 check no-min-rc "$(run)" 2

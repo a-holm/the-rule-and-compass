@@ -10,7 +10,8 @@ Commands that work on this machine. Run them from the run root (`RUN`) unless a 
 ## Run variables
 
 ```sh
-source verksted/_tools/lib.sh               # defines ROOT, WT, BASE, GATES, G, B, L, PAUSE, SANITIZER, CUDA_ARCH
+source verksted/_tools/lib.sh               # defines ROOT, WT, BASE when set, and need_machine
+need_machine GATES MACHINE_SCRIPTS          # defines GATES, G, OC, B, L, PAUSE, ...; add SANITIZER, CUDA_ARCH when used
 N=<issue> SLUG=<slug>                       # issue number and kebab-case slug
 W=$WT/issue-$N-$SLUG                        # this ticket's worktree
 RUN=$W                                      # checkout that holds this run's output/ files
@@ -24,7 +25,7 @@ verksted/_tools/crate-dir.sh "$W"
 cd "$W/$(verksted/_tools/crate-dir.sh "$W")"
 ```
 
-`GATES`, `MACHINE_SCRIPTS`, `SANITIZER` and `CUDA_ARCH` come from `machine.md` (`_shared/local.md`); a missing key stops the script with exit 2. Logs go to `$G/issue$N-<what>.log`. `B` is the build slot, `L` the test lock; use them through `rc-run.sh`. Every `RCSR_*` override is listed in `lib.sh`.
+`GATES`, `MACHINE_SCRIPTS`, `SANITIZER` and `CUDA_ARCH` come from `machine.md` (`_shared/local.md`); a script resolves them with `need_machine` after its `-h` handling, so `-h` works with no `machine.md`, and a missing key stops it with exit 2. Logs go to `$G/issue$N-<what>.log`. `B` is the build slot, `L` the test lock; use them through `rc-run.sh`. Every `RCSR_*` override is listed in `lib.sh`.
 
 Data and run variables: `DATA`, `STORE`, `ENRICHED`, `MEMBERSHIP`, `TARGET`, `LABEL`; their values come from the dispatcher. `DATA_ROOT` (the root of the data stores), `MEM` (the integration state file) and `NOTES_DIR` (the research notes folder) are keys of `machine.md`.
 
@@ -35,7 +36,7 @@ export N SLUG W V PR                       # every run variable the stage Check 
 verksted/_tools/check.sh --stage <pipeline>/<stage>
 ```
 
-It reads the Check block of `$V/<pipeline>/stages/<stage>/CONTEXT.md`, sources `lib.sh`, exports the variables the block reads and runs it under `bash -u`. A variable still unset (`W`, `N`, `V`, ...) stops it with exit 2 and the name on stderr; a contract without exactly one Check block exits 2. It writes `$V/<pipeline>/stages/<stage>/output/check.md` (line 1 `pass` or `fail: exit <code>: <last output line>`) and exits with the block's code. Checks compare against `origin/$BASE` and fetch first; `verksted-check walk` fails a Check that names `$BASE` as a git ref without `origin/`. For a Check that lives outside a contract: `verksted/_tools/check.sh <output-dir> '<command>'`.
+It reads the Check block of `$V/<pipeline>/stages/<stage>/CONTEXT.md`, sources `lib.sh`, resolves the machine keys of the machine variables the block reads, exports the variables the block reads and runs it under `bash -u`. A variable still unset (`W`, `N`, `V`, ...) stops it with exit 2 and the name on stderr; a contract without exactly one Check block exits 2. It writes `$V/<pipeline>/stages/<stage>/output/check.md` (line 1 `pass` or `fail: exit <code>: <last output line>`) and exits with the block's code. Checks compare against `origin/$BASE` and fetch first; `verksted-check walk` fails a Check that names `$BASE` as a git ref without `origin/`. For a Check that lives outside a contract: `verksted/_tools/check.sh <output-dir> '<command>'`.
 
 ## Worktree
 

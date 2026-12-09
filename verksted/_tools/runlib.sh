@@ -29,6 +29,7 @@
 RL_TIME=${RL_TIME:-/usr/bin/time}
 RL_LOCK_RUN=${RL_LOCK_RUN:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lock-run.sh}
 RL_TIMEF='[time] wall=%e s user=%U s sys=%S s maxrss=%M KB rc=%x'
+need_machine MACHINE_SCRIPTS
 mkdir -p "$RUN/done"
 
 rl_log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a "$RUN/run.log" >&2; }
