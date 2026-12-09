@@ -230,22 +230,27 @@ struct Sides {
 }
 
 impl Sides {
+    /// One row-order accumulator per cut, one pass over the rows: each
+    /// accumulator adds the terms of its cut in the order of a single sweep.
     #[inline(always)]
-    fn total(&self, side: impl Fn(f64) -> bool) -> f64 {
-        let mut s = 0.0;
+    fn totals(&self, ts: &[f64], side: impl Fn(f64, f64) -> bool) -> Vec<f64> {
+        let mut s = vec![0.0; ts.len()];
         for i in 0..self.x.len() {
-            s += if side(self.x[i]) { self.on[i] } else { self.off[i] };
+            let (x, on, off) = (self.x[i], self.on[i], self.off[i]);
+            for (acc, &t) in s.iter_mut().zip(ts) {
+                *acc += if side(x, t) { on } else { off };
+            }
         }
         s
     }
 
-    /// `Search::objective` of the tree with the constant at `t`: the same terms
-    /// added in the same order from `0.0`.
-    fn objective(&self, t: f64) -> f64 {
-        let s = match self.rule {
-            Rule::Direct { cmp, c_first: true } => self.total(|x| holds(cmp, t, x)),
-            Rule::Direct { cmp, c_first: false } => self.total(|x| holds(cmp, x, t)),
-            Rule::Bounded { sum: op, c_first, cmp, k, k_first } => self.total(|x| {
+    /// `Search::objective` of the tree with the constant at each of `ts`: for
+    /// every cut the same terms added in the same order from `0.0`.
+    fn objectives(&self, ts: &[f64]) -> Vec<f64> {
+        let mut s = match self.rule {
+            Rule::Direct { cmp, c_first: true } => self.totals(ts, |x, t| holds(cmp, t, x)),
+            Rule::Direct { cmp, c_first: false } => self.totals(ts, |x, t| holds(cmp, x, t)),
+            Rule::Bounded { sum: op, c_first, cmp, k, k_first } => self.totals(ts, |x, t| {
                 let v = if c_first { sum(op, t, x) } else { sum(op, x, t) };
                 if k_first {
                     holds(cmp, k, v)
@@ -254,14 +259,15 @@ impl Sides {
                 }
             }),
             Rule::Branch { sum: op, c_first } => {
-                self.total(|x| (if c_first { sum(op, t, x) } else { sum(op, x, t) }) > 0.0)
+                self.totals(ts, |x, t| (if c_first { sum(op, t, x) } else { sum(op, x, t) }) > 0.0)
             }
         };
-        if s.is_finite() {
-            s
-        } else {
-            f64::INFINITY
+        for v in &mut s {
+            if !v.is_finite() {
+                *v = f64::INFINITY;
+            }
         }
+        s
     }
 }
 
@@ -413,15 +419,8 @@ impl Search<'_> {
         let sides = self.sides(tree, th, &values);
         let start = at(tree, &th.constant).val;
         let mut best = Best { obj: if start_obj.is_finite() { start_obj } else { f64::INFINITY }, t: start, current: true };
-        let try_index = |tree: &mut Node, j: usize, best: &mut Best, best_mid: &mut Option<(Best, usize)>| {
+        let try_index = |j: usize, obj: f64, best: &mut Best, best_mid: &mut Option<(Best, usize)>| {
             let t = mids[j];
-            let obj = match &sides {
-                Some(s) => s.objective(t),
-                None => {
-                    at_mut(tree, &th.constant).val = t;
-                    self.objective(tree)
-                }
-            };
             let cand = Best { obj, t, current: false };
             if cand.beats(best) {
                 *best = cand;
@@ -434,10 +433,19 @@ impl Search<'_> {
         loop {
             let stride = (hi - lo).div_ceil(Q);
             let mut level_best: Option<(Best, usize)> = None;
-            let mut j = lo;
-            while j < hi {
-                try_index(tree, j, &mut best, &mut level_best);
-                j += stride;
+            let level: Vec<usize> = (lo..hi).step_by(stride).collect();
+            let objs = match &sides {
+                Some(s) => s.objectives(&level.iter().map(|&j| mids[j]).collect::<Vec<_>>()),
+                None => level
+                    .iter()
+                    .map(|&j| {
+                        at_mut(tree, &th.constant).val = mids[j];
+                        self.objective(tree)
+                    })
+                    .collect(),
+            };
+            for (&j, &obj) in level.iter().zip(&objs) {
+                try_index(j, obj, &mut best, &mut level_best);
             }
             let Some((_, jw)) = level_best else { break };
             if stride == 1 {
@@ -808,11 +816,14 @@ mod tests {
             let sides = search
                 .sides(&t, th, &values)
                 .unwrap_or_else(|| panic!("no two-state rule for {src}"));
-            for &m in &mids {
+            let batch = sides.objectives(&mids);
+            for (&m, &b) in mids.iter().zip(&batch) {
                 let mut at_m = t.clone();
                 at_mut(&mut at_m, &th.constant).val = m;
+                let want = search.objective(&at_m).to_bits();
+                assert_eq!(b.to_bits(), want, "batch of {} cuts: {src}, cut {m:?}", mids.len());
                 assert_eq!(
-                    sides.objective(m).to_bits(),
+                    sides.objectives(&[m])[0].to_bits(),
                     search.objective(&at_m).to_bits(),
                     "{src}, cut {m:?}, weights {}",
                     w.len()
