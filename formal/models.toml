@@ -77,14 +77,14 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn canonicalize(&mut self) {"
 close = "}"
-sha256 = "f80cdadbc75b1d425609fccbca50365e896d12b0604323b3d64a52ad171d122c"
+sha256 = "b2b27165a789b9b9b06fd7ce2ff073287212c5043058e3418ba0418e42f0243d"
 
 [[model.span]]
 role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn hash(&self) -> u64 {"
 close = "}"
-sha256 = "fd6a553534623e47e693aa70595d86afb4d6eb0590031eb4e38a495465d721d9"
+sha256 = "b6af4b1a07e7ae4788427a910043dda80ff548bafe96dc44c93580d9e3f3f0a1"
 
 [[model.span]]
 role = "modelled"
@@ -110,7 +110,7 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn try_insert_view("
 close = "}"
-sha256 = "73c18aef47364ab996567e943749861c8b1c08263e3b5ab4d12d608b62caff36"
+sha256 = "95834fc2e70f5965dd5752ec354aec5b6c4241ef891231ba1f831b94e65fbe89"
 
 [[model.span]]
 role = "modelled"
@@ -124,7 +124,7 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn admits(&self, error: f64, cost: f64) -> bool {"
 close = "}"
-sha256 = "c8993375f1044106da26c21ed1493d38ebcdaf66d4dbb5face6d60d815c6d4a9"
+sha256 = "ae23a04a08838efd562266f5dae6bfcff612e24263b336a9837b04cce4a2929b"
 
 [[model.span]]
 role = "assumption"
@@ -608,7 +608,7 @@ role = "modelled"
 file = "rcsr-engine/src/qd.rs"
 anchor = "fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {"
 close = "}"
-sha256 = "175f19728439422645355e2d30dc6a5498ddbf653b3b3d82a25ad58e34a6f8dc"
+sha256 = "7391a41755f5541b7bd57842b2d42bd4bd3260c6005cd183a0c73d6955842e78"
 
 [[model.span]]
 role = "modelled"
@@ -647,7 +647,7 @@ role = "modelled"
 file = "rcsr-engine/src/search.rs"
 anchor = "fn canonical_front(cap: usize, mut scored: Vec<Sol>) -> Archive {"
 close = "}"
-sha256 = "7df8e97a0602b9c9f92b1edb463445aba683afdd910affb6d2c9533a0bbb34b9"
+sha256 = "655ad3b96a27d69747a46df6df7fb993d4f23a64dc30b1fc27e633f6a2690e4a"
 
 [[model.span]]
 role = "modelled"

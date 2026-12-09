@@ -1430,7 +1430,7 @@ impl NullControl {
 
 /// Sort a null distribution and return `(min, median, p)`.
 fn summarise_sorted(observed: f64, best: &mut [f64]) -> (f64, f64, f64) {
-    best.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    best.sort_by(|a, b| a.total_cmp(b));
     let n = best.len();
     let null_min = best.first().copied().unwrap_or(f64::NAN);
     let null_median = if n == 0 {

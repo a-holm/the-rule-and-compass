@@ -7856,7 +7856,7 @@ mod fit_tests {
                         wins += 1;
                     }
                 }
-                deltas.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                deltas.sort_by(|a, b| a.total_cmp(b));
                 let median = deltas.get(deltas.len() / 2).copied().unwrap_or(f64::NAN);
                 let worst = deltas.last().copied().unwrap_or(f64::NAN);
                 eprintln!(
@@ -7948,7 +7948,7 @@ mod fit_tests {
                 wins += 1;
             }
         }
-        deltas.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        deltas.sort_by(|a, b| a.total_cmp(b));
         let median = deltas.get(deltas.len() / 2).copied().unwrap_or(f64::NAN);
         let worst = deltas.last().copied().unwrap_or(f64::NAN);
         eprintln!(

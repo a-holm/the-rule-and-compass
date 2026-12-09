@@ -880,10 +880,7 @@ fn union_len(intervals: &[Interval]) -> f64 {
     }
     let mut sorted: Vec<&Interval> = intervals.iter().collect();
     sorted.sort_by(|a, b| {
-        a.start_s
-            .partial_cmp(&b.start_s)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.end_s.partial_cmp(&b.end_s).unwrap_or(std::cmp::Ordering::Equal))
+        a.start_s.total_cmp(&b.start_s).then(a.end_s.total_cmp(&b.end_s))
     });
     let mut total = 0.0;
     let mut cur_start = sorted[0].start_s;

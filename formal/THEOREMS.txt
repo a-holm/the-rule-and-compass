@@ -558,10 +558,11 @@ Rcsr.Lockbox.reaches_zero_iff_contains kernel
 Rcsr.Pareto.Mem.mk.inj kernel
 Rcsr.Pareto.Mem.mk.injEq kernel
 Rcsr.Pareto.Mem.mk.sizeOf_spec kernel
+Rcsr.Pareto.admits_nan_cost kernel
 Rcsr.Pareto.archiveHashBy_canonLe_perm bv_decide
 Rcsr.Pareto.archiveHashBy_congr kernel
 Rcsr.Pareto.archiveHashBy_perm_of_noTie kernel
-Rcsr.Pareto.archiveHash_perm_of_noTie bv_decide
+Rcsr.Pareto.archiveHash_perm bv_decide
 Rcsr.Pareto.bestLe_total bv_decide
 Rcsr.Pareto.bestLe_trans bv_decide
 Rcsr.Pareto.canonLe_antisymm bv_decide
@@ -582,8 +583,7 @@ Rcsr.Pareto.canonicalizeBy_sublist kernel
 Rcsr.Pareto.canonicalize_head? kernel
 Rcsr.Pareto.canonicalize_idempotent bv_decide
 Rcsr.Pareto.canonicalize_length kernel
-Rcsr.Pareto.canonicalize_perm_of_noTie bv_decide
-Rcsr.Pareto.canonicalize_perm_quot bv_decide
+Rcsr.Pareto.canonicalize_perm bv_decide
 Rcsr.Pareto.canonicalize_step bv_decide
 Rcsr.Pareto.canonicalize_sublist kernel
 Rcsr.Pareto.costLe_total bv_decide
@@ -626,8 +626,6 @@ Rcsr.Pareto.prune_length kernel
 Rcsr.Pareto.prune_pairwise kernel
 Rcsr.Pareto.prune_subset kernel
 Rcsr.Pareto.rejectNonFiniteOrNanCost_finite kernel
-Rcsr.Pareto.rejectNonFinite_admits_nan_cost kernel
-Rcsr.Pareto.rejectNonFinite_finite kernel
 Rcsr.Pareto.sortLe_antisymm_iff bv_decide
 Rcsr.Pareto.sortLe_costLe kernel
 Rcsr.Pareto.sortLe_qkey bv_decide
@@ -673,6 +671,7 @@ Rcsr.Pareto.tryInsertBy_of_not_admits kernel
 Rcsr.Pareto.tryInsertBy_reject kernel
 Rcsr.Pareto.tryInsertBy_subset kernel
 Rcsr.Pareto.tryInsert_finite kernel
+Rcsr.Pareto.tryInsert_no_nan_cost kernel
 Rcsr.Pareto.zeroFold_idem bv_decide
 Rcsr.Pareto.zero_tie_bits_differ kernel
 Rcsr.Pareto.zero_tie_closed_by_canonLe bv_decide
@@ -692,11 +691,12 @@ Rcsr.Qd.cellDom_equal_cost_total bv_decide
 Rcsr.Qd.cellInsertBy_antichain kernel
 Rcsr.Qd.cellInsertBy_length kernel
 Rcsr.Qd.cellInsertBy_subset kernel
+Rcsr.Qd.cellInsert_no_nan_cost kernel
 Rcsr.Qd.cellShrink_length kernel
 Rcsr.Qd.cellShrink_subset kernel
 Rcsr.Search.canonicalFrontBy_canonLe_perm bv_decide
 Rcsr.Search.canonicalFrontBy_perm_of_noTie kernel
-Rcsr.Search.canonicalFront_perm_of_noTie bv_decide
+Rcsr.Search.canonicalFront_perm bv_decide
 Rcsr.Search.epsDomZ_not_transitive kernel
 Rcsr.Search.foldl_tryInsertBy_length kernel
 Rcsr.Search.foldl_tryInsertBy_subset kernel

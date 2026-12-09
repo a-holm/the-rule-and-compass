@@ -5,8 +5,7 @@ Model of `Archive::try_insert_view`, `Archive::prune` and `Archive::admits` in `
 
 Epsilon-dominance (`Archive::dominates`) and the duplicate test are parameters `dom` and `near` with no
 interpretation: `dom a b` stands for `dominates(a.error, a.cost, b.error, b.cost)` and `near it s` for
-`it.cost == s.cost && (it.error - s.error).abs() < 1e-12`. The first test of the function is the parameter `reject`,
-so that one set of theorems covers the code before and after #1466 (NaN cost).
+`it.cost == s.cost && (it.error - s.error).abs() < 1e-12`. The first test of the function is the parameter `reject`.
 
 Limits: `sort_by` is modelled by `List.mergeSort`, `dedup_by` by `dedupBy`, the `while` loop of `prune` by `dropMid`
 with a fuel argument. The tree of a member is not modelled. The tie to the Rust code is the vector check.
@@ -87,9 +86,7 @@ def insertWith (reject : Mem → Bool) (dom near : Mem → Mem → Bool) (cap : 
     if kept.any (fun it => near it s) then kept
     else if (kept ++ [s]).length > cap then shrink (kept ++ [s]) else kept ++ [s]
 
-/-- The first test of `try_insert_view` at `ad228547`: a non-finite error. -/
-def rejectNonFinite (s : Mem) : Bool := !isFinite s.err
-/-- The first test after #1466: a non-finite error or a NaN cost. -/
+/-- The first test of `try_insert_view` and `admits`: a non-finite error or a NaN cost. -/
 def rejectNonFiniteOrNanCost (s : Mem) : Bool := !isFinite s.err || isNaN s.cost
 
 /-- `Archive::try_insert_view` on the member list. -/
@@ -246,37 +243,40 @@ theorem tryInsertBy_finite (reject : Mem → Bool) (hrej : ∀ s, reject s = fal
     isFinite m.err = true :=
   tryInsertBy_forall reject dom near cap items s (fun m => isFinite m.err = true) h (hrej s) m hm
 
-theorem rejectNonFinite_finite (s : Mem) (h : rejectNonFinite s = false) : isFinite s.err = true := by
-  simpa [rejectNonFinite] using h
 theorem rejectNonFiniteOrNanCost_finite (s : Mem) (h : rejectNonFiniteOrNanCost s = false) :
     isFinite s.err = true := by
   simp only [rejectNonFiniteOrNanCost, Bool.or_eq_false_iff] at h; simpa using h.1
 
-/-- With the test of #1466 no member of an archive built by insertion has a NaN cost. -/
+/-- With the first test no member of an archive built by insertion has a NaN cost. -/
 theorem tryInsertBy_no_nan_cost (dom near : Mem → Mem → Bool) (cap : Nat) (items : List Mem) (s : Mem)
     (h : ∀ m, m ∈ items → isNaN m.cost = false) (m : Mem)
     (hm : m ∈ tryInsertBy rejectNonFiniteOrNanCost dom near cap items s) : isNaN m.cost = false :=
   tryInsertBy_forall rejectNonFiniteOrNanCost dom near cap items s (fun m => isNaN m.cost = false) h
     (fun hr => by simp only [rejectNonFiniteOrNanCost, Bool.or_eq_false_iff] at hr; exact hr.2) m hm
 
-/-- The test at `ad228547` lets a NaN cost in: the candidate enters an empty archive. -/
-theorem rejectNonFinite_admits_nan_cost (dom near : Mem → Mem → Bool) :
-    tryInsertBy rejectNonFinite dom near 4 [] ⟨0x7ff8000000000000#64, 0#64, 0#64⟩ = [⟨0x7ff8000000000000#64, 0#64, 0#64⟩] := by
-  simp [tryInsertBy, insertWith, rejectNonFinite, isFinite, TOP]
-
 /-! ### The instance that models the Rust text
 
-The first test is `rejectNonFinite` until the NaN-cost guard of #1466 is in `try_insert_view`, then
-`rejectNonFiniteOrNanCost`. -/
+The first test is `rejectNonFiniteOrNanCost`. -/
 
 /-- `Archive::try_insert_view`. -/
-def tryInsert := tryInsertBy rejectNonFinite
+def tryInsert := tryInsertBy rejectNonFiniteOrNanCost
 /-- `Archive::admits`. -/
-def admits := admitsBy rejectNonFinite
+def admits := admitsBy rejectNonFiniteOrNanCost
 
 theorem tryInsert_finite (dom near : Mem → Mem → Bool) (cap : Nat) (items : List Mem) (s : Mem)
     (h : ∀ m, m ∈ items → isFinite m.err = true) (m : Mem) (hm : m ∈ tryInsert dom near cap items s) :
     isFinite m.err = true :=
-  tryInsertBy_finite rejectNonFinite rejectNonFinite_finite dom near cap items s h m hm
+  tryInsertBy_finite rejectNonFiniteOrNanCost rejectNonFiniteOrNanCost_finite dom near cap items s h m hm
+
+/-- No member of an archive built by `try_insert_view` has a NaN cost. -/
+theorem tryInsert_no_nan_cost (dom near : Mem → Mem → Bool) (cap : Nat) (items : List Mem) (s : Mem)
+    (h : ∀ m, m ∈ items → isNaN m.cost = false) (m : Mem) (hm : m ∈ tryInsert dom near cap items s) :
+    isNaN m.cost = false :=
+  tryInsertBy_no_nan_cost dom near cap items s h m hm
+
+/-- `Archive::admits` refuses a NaN cost. -/
+theorem admits_nan_cost (dom : Mem → Mem → Bool) (items : List Mem) (s : Mem) (h : isNaN s.cost = true) :
+    admits dom items s = false := by
+  simp [admits, admitsBy, rejectNonFiniteOrNanCost, h]
 
 end Rcsr.Pareto

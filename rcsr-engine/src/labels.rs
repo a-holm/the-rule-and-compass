@@ -806,7 +806,7 @@ impl Tally {
 
     fn into_report(mut self, spec: &LongLabelSpec, range: Option<Lockbox>, also: Option<Lockbox>, label_hash: String) -> LabelReport {
         let nv = self.fwd.len();
-        self.fwd.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        self.fwd.sort_by(|a, b| a.total_cmp(b));
         let mean_abs = if nv == 0 { f64::NAN } else { self.fwd.iter().map(|v| v.abs()).sum::<f64>() / nv as f64 };
         let mut qs = [f64::NAN; 7];
         for (slot, q) in qs.iter_mut().zip(QUANTILES) {
