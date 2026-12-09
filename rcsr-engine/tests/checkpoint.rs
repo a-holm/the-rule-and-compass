@@ -2920,3 +2920,142 @@ fn a_resumed_run_reports_the_uninterrupted_convergence_readings() {
     assert!(!resumed.convergence_exact);
     assert_eq!(describe(&resumed), describe(&full), "the search itself is unchanged");
 }
+
+fn fit_accept_config(seed: u32) -> Config {
+    Config { fit_accept: search::FitAccept::Fitness, ..config(seed) }
+}
+
+fn fit_accept_lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.starts_with("fit_accept ")).collect()
+}
+
+/// #1450: `--fit-accept fitness` writes one `fit_accept` record of nine pairs; `always` writes none.
+#[test]
+fn a_checkpoint_carries_the_fit_accept_record_only_under_fitness() {
+    let train = sample(240);
+    let test = sample(80);
+    let text = checkpoint_text(&fit_accept_config(11), &train, &test);
+    let lines = fit_accept_lines(&text);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let tokens: Vec<&str> = lines[0].split(' ').collect();
+    assert_eq!(tokens.len(), 2 + 18);
+    assert_eq!(tokens[1], "1");
+    assert!(tokens[2..].iter().all(|t| t.parse::<u64>().is_ok()), "{}", lines[0]);
+    assert!(tokens[2..].iter().any(|t| *t != "0"), "a fitted run has decisions: {}", lines[0]);
+    assert_eq!(Checkpoint::from_text(&text).expect("parse").to_text(), text);
+    let always = checkpoint_text(&config(11), &train, &test);
+    assert!(fit_accept_lines(&always).is_empty());
+}
+
+fn with_fit_accept_line(text: &str, line: Option<&str>) -> String {
+    let mut out = String::new();
+    for l in text.lines().filter(|l| !l.starts_with("fit_accept ")) {
+        out.push_str(l);
+        out.push('\n');
+    }
+    if let Some(line) = line {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// #1450: all nine pairs survive a round trip, in `FitPath` order.
+#[test]
+fn the_fit_accept_record_round_trips_all_nine_pairs() {
+    let train = sample(40);
+    let test = sample(10);
+    let text = checkpoint_text(&fit_accept_config(3), &train, &test);
+    let pairs: Vec<String> = (1..=18).map(|n| (n * 7).to_string()).collect();
+    let line = format!("fit_accept 1 {}", pairs.join(" "));
+    let edited = with_fit_accept_line(&text, Some(&line));
+    let again = Checkpoint::from_text(&edited).expect("parse").to_text();
+    assert_eq!(fit_accept_lines(&again), [line.as_str()]);
+}
+
+/// #1450: a malformed record is a descriptive error; a version this build does not read, and a
+/// file without the record, load.
+#[test]
+fn a_malformed_fit_accept_record_is_refused_and_an_old_checkpoint_loads() {
+    let train = sample(40);
+    let test = sample(10);
+    let text = checkpoint_text(&fit_accept_config(3), &train, &test);
+    let nine = vec!["1"; 18].join(" ");
+    for (line, what) in [
+        (format!("fit_accept 1 {}", vec!["1"; 17].join(" ")), "has 17 count(s), expected 18"),
+        (format!("fit_accept 1 {} 1", nine), "has 19 count(s), expected 18"),
+        (format!("fit_accept 1 x {}", vec!["1"; 17].join(" ")), "bad fit_accept accepted count 'x'"),
+        ("fit_accept".to_string(), "fit_accept version is missing"),
+    ] {
+        let err = Checkpoint::from_text(&with_fit_accept_line(&text, Some(&line))).err().unwrap_or_else(|| panic!("{line} loads"));
+        assert!(err.contains(what), "{line}: {err}");
+    }
+    let duplicate = format!("{}fit_accept 1 {}\n", with_fit_accept_line(&text, Some(&format!("fit_accept 1 {nine}"))), nine);
+    let err = Checkpoint::from_text(&duplicate).err().expect("a second record");
+    assert!(err.contains("duplicate fit_accept record"), "{err}");
+    let future = format!("fit_accept 2 {nine} 5");
+    let loaded = Checkpoint::from_text(&with_fit_accept_line(&text, Some(&future))).expect("an unknown version loads");
+    assert!(fit_accept_lines(&loaded.to_text()).is_empty(), "its counts restart at zero");
+    let old = Checkpoint::from_text(&with_fit_accept_line(&text, None)).expect("a checkpoint without the record loads");
+    assert!(fit_accept_lines(&old.to_text()).is_empty());
+    let out = search::run_resumable(&fit_accept_config(3), &train, &test, Some(old), 0, |_| {}).expect("resume of an old checkpoint");
+    assert_eq!(out.generations, 8);
+}
+
+/// #1450: a resume of an old checkpoint counts from zero, as before the record existed.
+#[test]
+fn a_resume_without_the_record_counts_from_zero() {
+    let train = sample(240);
+    let test = sample(80);
+    let cfg = Config { generations: 4, ..fit_accept_config(11) };
+    let mut text: Option<String> = None;
+    search::run_resumable(&Config { time_budget: Some(0.0), interim_chunk: true, ..cfg.clone() }, &train, &test, None, 0, |cp| text = Some(cp.to_text())).expect("first chunk");
+    let text = text.expect("checkpoint");
+    let resumed = |text: &str| {
+        let cp = Checkpoint::from_text(text).expect("parse");
+        search::run_resumable(&cfg, &train, &test, Some(cp), 0, |_| {}).expect("resume").fit_accept.expect("counts").totals()
+    };
+    let carried = resumed(&text);
+    let restart = resumed(&with_fit_accept_line(&text, None));
+    assert!(carried.0 + carried.1 > restart.0 + restart.1, "{carried:?} against {restart:?}");
+}
+
+/// #1450: a book fitness writes one `books` record per island without `--same-book-guard`.
+#[test]
+fn a_book_fitness_checkpoint_carries_the_books_without_the_guard() {
+    let train = sample(240);
+    let test = sample(80);
+    let cfg = pnl_config(11, 5.0, &train);
+    assert!(!cfg.same_book_guard);
+    let text = checkpoint_text(&cfg, &train, &test);
+    assert_eq!(text.lines().filter(|l| l.starts_with("books ")).count(), cfg.islands);
+    let without: String = text.lines().filter(|l| !l.starts_with("books ")).map(|l| format!("{l}\n")).collect();
+    assert!(Checkpoint::from_text(&without).is_ok(), "a checkpoint without the books record loads");
+    assert_eq!(Checkpoint::from_text(&text).expect("parse").to_text(), text);
+    let metric = checkpoint_text(&config(11), &train, &test);
+    assert!(!metric.lines().any(|l| l.starts_with("books ")), "a metric fitness has no book");
+}
+
+/// #1450: one chunk, two chunks (two successive resumes) and three chunks report the whole run in
+/// `search.fit_accept` and `search.books`.
+#[test]
+fn chunked_runs_report_the_whole_run_in_fit_accept_and_books() {
+    let train = sample(240);
+    let test = sample(80);
+    for seed in [11u32, 12] {
+        let bases = [
+            ("squared", fit_accept_config(seed)),
+            ("pnl", Config { fit_accept: search::FitAccept::Fitness, ..pnl_config(seed, 5.0, &train) }),
+        ];
+        for (name, base) in bases {
+            let straight = search::run(&base, &train, &test);
+            let counts = straight.fit_accept.expect("fit_accept counts");
+            assert!(counts.totals().0 + counts.totals().1 > 0, "{name} seed {seed}: the run makes decisions");
+            for chunks in [2, 3] {
+                let (last, _) = chunked(&base, true, chunks, &train, &test);
+                assert_eq!(last.fit_accept, straight.fit_accept, "{name} seed {seed}, {chunks} interim chunks: fit_accept");
+                assert_eq!(last.books, straight.books, "{name} seed {seed}, {chunks} interim chunks: books");
+            }
+        }
+    }
+}

@@ -1296,7 +1296,7 @@ impl Ind {
             inf_rows: None,
             edit: None,
             cases: None,
-            // #1082: stored only under --same-book-guard.
+            // #1082: stored under a book fitness.
             book: ind.book.filter(|_| ind.error.is_finite()),
         }
     }
@@ -7402,8 +7402,8 @@ pub struct Outcome {
     pub candidates_evaluated: u64,
     /// #848: every candidate had a fixed position, so the front keeps them.
     pub fixed_position_fallback: bool,
-    /// #1117: the `--fit-accept fitness` decisions of this process, by path;
-    /// `None` under `always`.
+    /// #1117: the `--fit-accept fitness` decisions of the whole run, by path,
+    /// including the generations before a resume (#1450); `None` under `always`.
     pub fit_accept: Option<FitAcceptReport>,
     /// #855: the run stopped on `time_budget` under `--interim-chunk`. The
     /// search state is saved; `archive` is the search archive at the last
@@ -7637,6 +7637,7 @@ fn snapshot(
     candidates_evaluated: u64,
     qd: Option<&QdArchive>, // #1166
     progress: &ProgressStats, // #1348
+    fit_accept: Option<FitAcceptReport>, // #1450
 ) -> Checkpoint {
     let (words, idx) = main_rng.state();
     Checkpoint {
@@ -7690,6 +7691,8 @@ fn snapshot(
         // rebuilt on resume, so its checkpoint keeps its bytes.
         qd: qd.filter(|_| cfg.qd_policy).map(QdArchive::state),
         progress: Some(progress.snapshot()), // #1348
+        fit_accept,
+        books_saved: cfg.same_book_guard || !cfg.fitness.is_metric(),
     }
 }
 
@@ -8283,6 +8286,7 @@ fn run_postfix_search(
     mut no_improve: usize,
     mut candidates: u64,
     saved_progress: Option<ProgressSnapshot>, // #1348
+    saved_fit_accept: Option<FitAcceptReport>, // #1450
     save_every: usize,
     mut on_checkpoint: Option<CheckpointFn<'_>>,
     backend_reason: Option<String>,
@@ -8290,6 +8294,9 @@ fn run_postfix_search(
     dispatcher: &mut crate::dispatch::Dispatcher,
 ) -> Result<Outcome, String> {
     let run_fit = FitAcceptCounts::default(); // #1117: the postfix loop does not fit; the final prune may
+    if let Some(saved) = &saved_fit_accept {
+        run_fit.restore(saved); // #1450
+    }
     // #848: fixed-position candidates the admission filter skipped; the front falls back to them when it would be empty.
     let mut fixed_shadow = Archive::new(archive.cap);
     let pop = cfg.pop;
@@ -8616,6 +8623,7 @@ fn run_postfix_search(
                 candidates,
                 None, // #1166: the flat path refuses a QD archive
                 &progress_stats, // #1348
+                fit_accept_report(cfg, &run_fit), // #1450
             );
             emit(&mut on_checkpoint, &cp);
             io_stage_total += io_mark.elapsed().as_secs_f64();
@@ -8697,6 +8705,7 @@ fn run_postfix_search(
             candidates,
             None, // #1166
             &progress_stats, // #1348
+            fit_accept_report(cfg, &run_fit), // #1450
         );
         Some(cp)
     } else {
@@ -9254,6 +9263,8 @@ fn run_search(
     let mut candidates: u64;
     let mut saved_qd: Option<qd::QdState> = None; // #1166
     let mut saved_progress: Option<ProgressSnapshot> = None; // #1348
+    let mut saved_fit_accept: Option<FitAcceptReport> = None; // #1450
+    let mut saved_books = false; // #1450
     // #85: did any generation fit on a screening subset? Only then may the
     // final archive be refit; a request at least as large as the sample, or
     // `--no-fit`, stays an exact no-op.
@@ -9307,9 +9318,13 @@ fn run_search(
             main_rng,
             qd: qd_state,
             progress: cp_progress,
+            fit_accept: cp_fit_accept,
+            books_saved: cp_books_saved,
             ..
         } = cp;
         saved_progress = cp_progress; // #1348
+        saved_fit_accept = cp_fit_accept; // #1450
+        saved_books = cp_books_saved; // #1450
         // #1166: under the policy the archive chose this trajectory's parents;
         // an empty one would continue a different search.
         if cfg.qd_policy {
@@ -9447,7 +9462,11 @@ fn run_search(
         // #27/#133: re-scoring shares the SoA view built once above.
         for pop in islands.iter_mut() {
             for ind in pop.iter_mut() {
+                let (error, book) = (ind.error.to_bits(), ind.book);
                 ind.reeval(&train_data, cfg); // #25
+                if saved_books && ind.error.to_bits() == error {
+                    ind.book = book; // #1450: the reading of the run, not of this re-scoring
+                }
             }
         }
     }
@@ -9521,6 +9540,12 @@ fn run_search(
         }
     }
 
+    // #1450: a resume continues the saved totals. They already hold the seed
+    // fits, which this process just repeated.
+    if let Some(saved) = &saved_fit_accept {
+        run_fit.restore(saved);
+    }
+
     // #26: score generation 0 (and any seed population copies) in one batch
     // before the first selection step reads an error.
     #[cfg(feature = "cuda")]
@@ -9554,6 +9579,7 @@ fn run_search(
                         no_improve,
                         candidates,
                         saved_progress.take(), // #1348
+                        saved_fit_accept.take(), // #1450
                         save_every,
                         on_checkpoint,
                         backend_reason,
@@ -10294,6 +10320,7 @@ fn run_search(
                     candidates,
                     qd_archive.as_ref(), // #1166
                     &progress_stats, // #1348
+                    fit_accept_report(cfg, &run_fit), // #1450
                 );
                 emit(&mut on_checkpoint, &cp);
                 io_stage_total += io_mark.elapsed().as_secs_f64();
@@ -10358,6 +10385,7 @@ fn run_search(
             candidates,
             qd_archive.as_ref(), // #1166
             &progress_stats, // #1348
+            fit_accept_report(cfg, &run_fit), // #1450
         );
         Some(cp)
     } else {

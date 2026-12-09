@@ -67,6 +67,15 @@ impl FitAcceptCounts {
         }
     }
 
+    /// Overwrite every count with the counts of `report`.
+    pub fn restore(&self, report: &FitAcceptReport) {
+        for p in FitPath::ALL {
+            for k in 0..2 {
+                self.slots[p as usize][k].store(report.by_path[p as usize][k], Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn snapshot(&self) -> FitAcceptReport {
         let mut by_path = [[0u64; 2]; 9];
         for p in FitPath::ALL {
@@ -85,6 +94,16 @@ pub struct FitAcceptReport {
 }
 
 impl FitAcceptReport {
+    /// The `[accepted, rejected]` pairs in [`FitPath::ALL`] order.
+    pub fn pairs(&self) -> [[u64; 2]; 9] {
+        self.by_path
+    }
+
+    /// The report that holds `pairs`, in [`FitPath::ALL`] order.
+    pub fn from_pairs(pairs: [[u64; 2]; 9]) -> FitAcceptReport {
+        FitAcceptReport { by_path: pairs }
+    }
+
     /// `(accepted, rejected)` summed over the paths.
     pub fn totals(&self) -> (u64, u64) {
         self.by_path.iter().fold((0, 0), |(a, r), p| (a + p[0], r + p[1]))
@@ -135,5 +154,21 @@ mod tests {
             "{\"accepted\":2,\"rejected\":2,\"by_path\":{\"offspring\":[1,1],\"restart\":[0,0],\"carried\":[0,0],\
              \"device\":[0,0],\"lost_batch\":[0,0],\"survivor\":[0,0],\"finalist\":[0,0],\"prune\":[1,0],\"seed\":[0,1]}}"
         );
+    }
+
+    #[test]
+    fn restore_overwrites_the_counts_and_pairs_round_trip() {
+        let counts = FitAcceptCounts::default();
+        counts.record(FitPath::Offspring, true);
+        let mut pairs = [[0u64; 2]; 9];
+        for (p, pair) in pairs.iter_mut().enumerate() {
+            *pair = [p as u64 + 1, 10 * (p as u64 + 1)];
+        }
+        let report = FitAcceptReport::from_pairs(pairs);
+        assert_eq!(report.pairs(), pairs);
+        counts.restore(&report);
+        assert_eq!(counts.snapshot(), report);
+        counts.record(FitPath::Seed, false);
+        assert_eq!(counts.snapshot().path("seed"), Some((9, 91)));
     }
 }

@@ -4067,5 +4067,5 @@ fn same_book_guard_resume_matches_the_uninterrupted_run() {
     assert_eq!(code(&plain), 0, "{}", stderr(&plain));
     let text = std::fs::read_to_string(&plain_cp).unwrap();
     assert!(!text.contains("same_book_guard"));
-    assert!(!text.lines().any(|l| l.starts_with("books ")));
+    assert_eq!(text.lines().filter(|l| l.starts_with("books ")).count(), islands, "a book fitness writes the books without the guard");
 }
