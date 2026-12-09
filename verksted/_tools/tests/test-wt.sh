@@ -30,12 +30,16 @@ git_q -C "$T/clone" push -q origin main
 mkdir -p "$T/gates" "$T/bin"
 cat > "$T/bin/gh" <<'GH'
 #!/bin/sh
-printf '%s\n' "${FAKE_GH_STATE:-OPEN}"
+case "$*" in
+  *headRefOid*) printf '%s %s\n' "${FAKE_GH_STATE:-OPEN}" "${FAKE_GH_HEAD:-}" ;;
+  *) printf '%s\n' "${FAKE_GH_STATE:-OPEN}" ;;
+esac
 GH
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" RCSR_ROOT="$T/clone" RCSR_GATES="$T/gates" RCSR_BASE=main
 WT=$T/clone/worktrees
 sha=$(git -C "$T/clone" rev-parse origin/main)
+export FAKE_GH_HEAD=$sha
 
 new() { bash "$TOOLS/wt-new.sh" "$@" 2>&1; }
 done_() { bash "$TOOLS/wt-done.sh" "$@" 2>&1; }
@@ -133,6 +137,82 @@ out=$(done_ 12 --pr x); rc=$?
 check gone-pr-usage-rc "$rc" 2
 out=$(done_ --research probe-b --pr 40); rc=$?
 check gone-research-pr-usage-rc "$rc" 2
+
+# wt-done keeps commits that the merged PR does not contain
+exists() { [ -e "$1" ] && echo yes || echo no; }
+commit() { git_q -C "$1" commit -q --allow-empty -m "$2"; git -C "$1" rev-parse HEAD; }
+new 21 unpushed > /dev/null
+w=$WT/issue-21-unpushed
+a=$(commit "$w" a)
+git_q -C "$w" push -q -u origin issue/21-unpushed 2>/dev/null
+commit "$w" b > /dev/null
+check done-unpushed-clean "$(git -C "$w" status --porcelain)" ""
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$a done_ 21 --dry-run); rc=$?
+check dry-unpushed-rc "$rc" 1
+check dry-unpushed-would-lines "$(grep -c '^would:' <<<"$out")" 0
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$a done_ 21); rc=$?
+check done-unpushed-rc "$rc" 1
+check done-unpushed-msg "$(grep -c 'not in the merged PR' <<<"$out")" 1
+check done-unpushed-worktree "$(exists "$w")" yes
+check done-unpushed-local "$(git -C "$T/clone" branch --list issue/21-unpushed | wc -l)" 1
+check done-unpushed-remote "$(git -C "$T/origin.git" branch --list issue/21-unpushed | wc -l)" 1
+
+new 22 pushed-after-merge > /dev/null
+w=$WT/issue-22-pushed-after-merge
+a=$(commit "$w" a)
+commit "$w" b > /dev/null
+git_q -C "$w" push -q -u origin issue/22-pushed-after-merge 2>/dev/null
+git_q -C "$w" reset -q --hard "$a"
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$a done_ 22); rc=$?
+check done-pushed-after-merge-rc "$rc" 1
+check done-pushed-after-merge-msg "$(grep -c 'not in the merged PR' <<<"$out")" 1
+check done-pushed-after-merge-worktree "$(exists "$w")" yes
+check done-pushed-after-merge-local "$(git -C "$T/clone" branch --list issue/22-pushed-after-merge | wc -l)" 1
+check done-pushed-after-merge-remote "$(git -C "$T/origin.git" branch --list issue/22-pushed-after-merge | wc -l)" 1
+
+new 23 behind > /dev/null
+w=$WT/issue-23-behind
+a=$(commit "$w" a)
+c=$(commit "$w" c)
+git_q -C "$w" push -q -u origin issue/23-behind 2>/dev/null
+git_q -C "$w" reset -q --hard "$a"
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$c done_ 23); rc=$?
+check done-behind-rc "$rc" 0
+check done-behind-worktree "$(exists "$w")" no
+check done-behind-local "$(git -C "$T/clone" branch --list issue/23-behind | wc -l)" 0
+check done-behind-remote "$(git -C "$T/origin.git" branch --list issue/23-behind | wc -l)" 0
+
+new 24 head-missing > /dev/null
+w=$WT/issue-24-head-missing
+commit "$w" a > /dev/null
+missing=1111111111111111111111111111111111111111
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$missing done_ 24); rc=$?
+check done-head-missing-rc "$rc" 1
+check done-head-missing-msg "$(grep -c 'is not in this clone' <<<"$out")" 1
+check done-head-missing-worktree "$(exists "$w")" yes
+check done-head-missing-local "$(git -C "$T/clone" branch --list issue/24-head-missing | wc -l)" 1
+
+new 25 leftover-unpushed > /dev/null
+w=$WT/issue-25-leftover-unpushed
+commit "$w" a > /dev/null
+git_q -C "$T/clone" worktree remove "$w"
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$sha done_ 25 --pr 1); rc=$?
+check leftover-unpushed-rc "$rc" 1
+check leftover-unpushed-msg "$(grep -c 'not in the merged PR' <<<"$out")" 1
+check leftover-unpushed-local "$(git -C "$T/clone" branch --list issue/25-leftover-unpushed | wc -l)" 1
+
+new 26 leftover-remote-ahead > /dev/null
+w=$WT/issue-26-leftover-remote-ahead
+a=$(commit "$w" a)
+commit "$w" b > /dev/null
+git_q -C "$w" push -q -u origin issue/26-leftover-remote-ahead 2>/dev/null
+git_q -C "$w" reset -q --hard "$a"
+git_q -C "$T/clone" worktree remove "$w"
+out=$(FAKE_GH_STATE=MERGED FAKE_GH_HEAD=$a done_ 26 --pr 1); rc=$?
+check leftover-remote-ahead-rc "$rc" 1
+check leftover-remote-ahead-msg "$(grep -c 'not in the merged PR' <<<"$out")" 1
+check leftover-remote-ahead-local "$(git -C "$T/clone" branch --list issue/26-leftover-remote-ahead | wc -l)" 1
+check leftover-remote-ahead-remote "$(git -C "$T/origin.git" branch --list issue/26-leftover-remote-ahead | wc -l)" 1
 
 if [ "$fails" -ne 0 ]; then
   echo "test-wt: $fails failed"

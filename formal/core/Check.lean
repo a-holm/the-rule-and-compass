@@ -132,6 +132,42 @@ def roleOf (x : W) : Intervals.Role :=
 def boxes (a : Lockbox.Box) (has : W) (b : Lockbox.Box) : List Lockbox.Box :=
   if flag has then [a, b] else [a]
 
+def nanSt (x : W) : FlatBound.Rows.NanSt :=
+  if x == 0 then .no else if x == 1 then .maybe else .certain
+
+def classCode : FlatBound.Rows.RowClass → W
+  | .nonfinite => 0 | .enter => 1 | .stay => 2 | .neither => 3 | .undecided => 4
+
+def stateCode : FlatBound.Rows.SlotState → W
+  | .inf => 0 | .settled => 1 | .unsettled => 2
+
+def planeOut (p : FlatBound.Planes.Plane) : Field := .l (p.toList.map (·.setWidth 64))
+def natList (xs : List Nat) : Field := .l (xs.map (BitVec.ofNat 64))
+
+/-- Entry `k`; 0 past the end. `bookModel` turns each list field into an array once, before any row is read. -/
+def at0 (a : Array W) (k : Nat) : W := a.getD k 0
+
+def bookOf (thr band mh blocks : W) (excess flags blockOf : Array W) : Trading.Book W W :=
+  { n := excess.size, excess := at0 excess, flags := fun k => (at0 flags k).toNat,
+    blockOf := fun k => (at0 blockOf k).toNat, blocks := blocks.toNat,
+    threshold := thr, band := band, minHold := mh.toNat }
+
+def totalsOut (ts : List (Trading.Totals W)) : List Field :=
+  [.l (ts.map (·.gross)), natList (ts.map (·.flips)), natList (ts.map (·.exits)), natList (ts.map (·.longRows)),
+    .l (ts.map (fun t => bit t.nonfinite))]
+
+def gOps : Trading.GOps W := ⟨0, F64.add⟩
+def bookSig : String := "w,w,w,w,w,[w],[w],[w],[w]->[w],[w],[w],[w],[w]"
+
+/-- A book model: `run book band per_block prediction` returns the totals of the Rust function. Fields:
+threshold, band, min_hold, per_block, blocks, then the lists excess, flags, block_of and the prediction. -/
+def bookModel (run : Trading.Book W W → W → Bool → (Nat → W) → List (Trading.Totals W)) : Model :=
+  ⟨bookSig, fun
+    | [.w thr, .w band, .w mh, .w pb, .w blocks, .l ex, .l fl, .l bo, .l pred] =>
+      let (ex, fl, bo, pred) := (ex.toArray, fl.toArray, bo.toArray, pred.toArray)
+      some (totalsOut (run (bookOf thr band mh blocks ex fl bo) band (flag pb) (at0 pred)))
+    | _ => none⟩
+
 /-- The registry: one line per model. `sig` is the text after `sig=` in the vector header. -/
 def model (name : String) : Option Model :=
   match name with
@@ -142,6 +178,14 @@ def model (name : String) : Option Model :=
       let s := TradingGpu.next TradingGpu.bitsArith ⟨a[0]!, a[1]!, a[2]!.toNat⟩ ⟨a[3]! != 0, a[4]!.toNat⟩ a[5]!
       #[if s.long then 1 else 0, BitVec.ofNat 64 s.held])
   | "ulps_step" => some (words "w,w->w" fun a => #[FlatBound.Rows.ulpsStep a[0]! a[1]!])
+  | "thresholds_new" => some (words "w,w->w,w,w" fun a =>
+      match FlatBound.Rows.thresholdsNew TradingGpu.bitsArith 0 a[0]! a[1]! with
+      | some t => #[1, t.enter, t.stay]
+      | none => #[0, 0, 0])
+  | "classify" => some (words "w,w,w,w,w->w" fun a =>
+      #[classCode (FlatBound.Rows.classify ⟨a[0]!, a[1]!, nanSt a[2]!⟩ ⟨a[3]!, a[4]!⟩)])
+  | "class_of_value" => some (words "w,w,w->w" fun a =>
+      #[classCode (FlatBound.Rows.classOfValue ⟨a[1]!, a[2]!⟩ a[0]!)])
   | "row_rule" => some (words "w,w,w,w,w,w,w,w,w,w,w,w->w,w,w" runRule)
   | "intervals_reaches" => some ⟨"w,w,w,w,w->w", fun
       | [.w s, .w e, .w t, .w p, .w m] =>
@@ -195,6 +239,19 @@ def model (name : String) : Option Model :=
   | "cpcv_slice" => some ⟨"[w],w,w->[w]", fun
       | [.l pieces, .w lo, .w hi] => do pure [unIvs (Cpcv.slice (← ivs pieces) (int lo) (int hi))]
       | _ => none⟩
+  | "settle_slot" => some ⟨"w,w,w,[w],[w],[w],[w]->w,[w],[w],[w],w", fun
+      | [.w n, .w e, .w s, .l lo, .l hi, .l nan, .l val] =>
+        let (lo, hi, nan, val) := (lo.toArray, hi.toArray, nan.toArray, val.toArray)
+        let t : TradingGpu.Thr W := ⟨e, s⟩
+        let cls := fun r => FlatBound.Rows.classify ⟨lo.getD r 0, hi.getD r 0, nanSt (nan.getD r 0)⟩ t
+        let cov := fun r => FlatBound.Rows.classOfValue t (val.getD r 0)
+        let o := FlatBound.Rows.settleSlot 4096 n.toNat cls cov
+        some [.w (stateCode o.state), planeOut o.enter, planeOut o.stay, natList o.undecided,
+          .w (BitVec.ofNat 64 o.patchedNonfinite)]
+      | _ => none⟩
+  | "book_totals" => some (bookModel fun bk _ _ p => [Trading.totals TradingGpu.bitsArith gOps 0 bk p])
+  | "book_block_totals" => some (bookModel fun bk _ _ p => Trading.blockTotals TradingGpu.bitsArith gOps 0 bk p)
+  | "book_band_pass" => some (bookModel fun bk band pb p => Trading.bandPass TradingGpu.bitsArith gOps bk band pb p)
   | _ => none
 
 def checkFile (path : String) : IO Bool := do

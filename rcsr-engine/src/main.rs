@@ -586,7 +586,11 @@ DATA PREPARATION (all opt-in; defaults reproduce a plain mean/std run):
                              the ledger it names is re-hashed (mismatch: exit 3); a --lockbox
                              range overlapping it is refused (exit 2)
   --lockbox <START,END|none>
-                             locked test (UTC, half-open). Order: this flag, the range
+                             locked test (UTC, half-open). START and END are epoch
+                             seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible
+                             date or clock, another form, or an 8-digit compact date such
+                             as 20300601 is refused (exit 2).
+                             Order: this flag, the range
                              declared with the data (<data>.manifest.json, .schema.json,
                              .enrich.json or <csv>.lockbox.json), else the protocol
                              default 2025-07-01,2026-07-01. On undeclared data the flag adds to the default. A flag that does not cover
@@ -676,7 +680,8 @@ HOW ROWS ARE SPLIT (important for time series and panel data):
                              so does a table stamp beyond +-1099511627776.
                              embargo_source is flag, lookback or purge
   --time <col>              time/ordering column; implies temporal. Accepts
-                             epoch numbers or ISO 8601 with a Z / +-HH:MM offset
+                             epoch numbers or ISO 8601 with a Z / +-HH:MM offset;
+                             the year has four digits
   --date-only <policy>       date-only time values: error (default, refuses an
                              under-specified instant), utc-midnight or
                              session-close (21:00 UTC)
@@ -1112,15 +1117,18 @@ SEARCH:
                              the budget only from its own command line; without
                              --time-budget it runs with none.
                              A resume prints the budget it uses
-  --interim-chunk            for a chunked run (needs --save and --time-budget):
-                             when the chunk stops on --time-budget, save the
+  --interim-chunk            for a chunked run (needs --save and --time-budget or
+                             --wall-budget):
+                             when the chunk stops on --time-budget or
+                             --wall-budget, save the
                              search state and skip the end-of-run report (exact
                              refit, test scoring, baselines, diagnostics,
                              gates). run.json is a short document with
                              interim true; rcsr walkforward --from-run and
                              rcsr verify-manifest refuse it (exit 2). A chunk
                              that stops for any other reason (generations,
-                             patience, solved) writes the full report. The
+                             patience, solved) writes the full report, except
+                             a chunk deferred by --final-reserve. The
                              last chunk's checkpoint, archive and run.json equal
                              those of a run without the flag. Execution setting:
                              not saved, not part of the config hash. Not for
@@ -1128,6 +1136,32 @@ SEARCH:
                              exists: run again with --resume and --time-budget 0
                              and without --interim-chunk. That runs one more
                              generation and writes the full report
+  --wall-budget <seconds>    stop on the process clock (default: none; needs
+                             --save). The clock starts before the data table
+                             is read, so loading and preparation count. At the first
+                             generation boundary where the elapsed wall plus
+                             the wall of the last generation plus the wall of
+                             the last checkpoint write reaches the budget, the
+                             chunk stops with stop_reason time_budget and
+                             budget_clock process, except that a chunk deferred
+                             by --final-reserve at the generation limit keeps
+                             stop_reason generations. When preparation alone
+                             used the budget, wall_budget_exceeded_in_prep is
+                             true.
+                             When both budgets are given, the first that fires
+                             stops the chunk. Execution setting: not saved, not
+                             part of the config hash. A --resume takes it only
+                             from its own command line
+  --final-reserve <seconds>  with --interim-chunk and --wall-budget: a chunk
+                             that ran a generation and reaches the generation
+                             limit with less than this much of the wall budget
+                             left saves the search state and writes no report
+                             (stop_reason generations, interim true,
+                             final_deferred true), also when the wall stop
+                             fires at that boundary. The next --resume at the
+                             limit writes the full report. A process that runs
+                             no generation always finalizes. Execution setting:
+                             not saved, not part of the config hash
   --gpu                      assert that the GPU must guide the search: an
                              error (exit 2) when the binary was not built with
                              --features cuda or no device is present. After
@@ -2552,6 +2586,8 @@ impl DevSink {
             prune_accepted: outcome.prune.accepted,
             prune_s: outcome.prune.seconds,
             fit_refit_s: outcome.gpu.as_ref().map(|g| g.ledger.refit_s()),
+            fit_refit_busy_min_s: outcome.gpu.as_ref().map(|g| g.ledger.refit_busy_min_s()),
+            fit_refit_busy_max_s: outcome.gpu.as_ref().map(|g| g.ledger.refit_busy_max_s()),
             eval_check_s: outcome.gpu.as_ref().map(|g| g.ledger.eval_check().seconds()),
             eval_check_full_passes: outcome.gpu.as_ref().map(|g| g.ledger.eval_check().full_passes),
             fit_refits: outcome.gpu.as_ref().map(|g| g.fit_refits),
@@ -2560,6 +2596,7 @@ impl DevSink {
             fit_call_s_max: outcome.gpu.as_ref().map(|g| g.fit_call_ms_max / 1000.0),
             irls_reweighted: fit::fit_arm_counts_full().irls_reweighted,
             interim: outcome.interim,
+            wall_budget: outcome.wall,
             events,
             bytes,
             dropped,
@@ -3154,6 +3191,8 @@ fn main() {
     // contradiction with the saved configuration.
     let mut fit_strategy_set = false;
     let mut time_budget_set = false;
+    let mut wall_budget_s: Option<f64> = None; // #1019
+    let mut final_reserve_s: Option<f64> = None; // #1019
     let mut predictor_samples_set = false;
     // #85: remember an explicit --fit-samples so a resume can refuse a
     // contradiction with the saved configuration.
@@ -3843,6 +3882,8 @@ fn main() {
                 time_budget_set = true;
             }
             "--interim-chunk" => cfg.interim_chunk = true, // #855
+            "--wall-budget" => wall_budget_s = Some(parse_nonneg("--wall-budget", &val!())), // #1019
+            "--final-reserve" => final_reserve_s = Some(parse_nonneg("--final-reserve", &val!())), // #1019
             "--save" => save_path = Some(val!()),
             "--save-every" => {
                 let v = val!();
@@ -4050,8 +4091,16 @@ fn main() {
         eprintln!("error: --save-every requires --save <file>");
         std::process::exit(EXIT_USAGE);
     }
-    if cfg.interim_chunk && !(save_path.is_some() && time_budget_set) {
-        eprintln!("error: --interim-chunk requires --save <file> and --time-budget <seconds>");
+    if cfg.interim_chunk && !(save_path.is_some() && (time_budget_set || wall_budget_s.is_some())) {
+        eprintln!("error: --interim-chunk requires --save <file> and --time-budget <seconds> or --wall-budget <seconds>");
+        std::process::exit(EXIT_USAGE);
+    }
+    if wall_budget_s.is_some() && save_path.is_none() {
+        eprintln!("error: --wall-budget requires --save <file>");
+        std::process::exit(EXIT_USAGE);
+    }
+    if final_reserve_s.is_some() && !(cfg.interim_chunk && wall_budget_s.is_some()) {
+        eprintln!("error: --final-reserve requires --interim-chunk and --wall-budget <seconds>");
         std::process::exit(EXIT_USAGE);
     }
     if cfg.selection == crate::search::Selection::Afp
@@ -4658,6 +4707,10 @@ fn main() {
     // #140: phase timings for the run manifest start here, before the table is
     // read, so the manifest covers the whole run rather than just the search.
     let run_start = std::time::Instant::now();
+    // #1019: the process-clock budget starts with the phase clock. A resume
+    // takes it only from its own command line, like the time budget.
+    cfg.wall_budget = wall_budget_s
+        .map(|s| rcsr::wall_budget::WallBudget::new(run_start, s, final_reserve_s));
     // #256: the manifest's `start_utc` is the process start, not the moment the
     // first data hash finished.
     let run_start_utc = manifest::utc_now();
@@ -7751,7 +7804,7 @@ fn main() {
         match format {
             Format::Json => {
                 let doc = format!(
-                    "{{\"tool\":\"rcsr\",\"version\":{},\"interim\":true,\"backend\":\"{}\",\"search_backend\":\"{}\",\"process_backend\":\"{}\",\"backend_reason\":{},\"device\":{},\"threads\":{},\"seed\":{},\"stop_reason\":{},\"generations_run\":{},\"elapsed_seconds\":{},\"search\":{{\"cumulative\":{}{}}},\"timing\":{},\"gpu\":{},\"checkpoint\":{}}}",
+                    "{{\"tool\":\"rcsr\",\"version\":{},\"interim\":true,\"backend\":\"{}\",\"search_backend\":\"{}\",\"process_backend\":\"{}\",\"backend_reason\":{},\"device\":{},\"threads\":{},\"seed\":{},\"stop_reason\":{},{}\"generations_run\":{},\"elapsed_seconds\":{},\"search\":{{\"cumulative\":{}{}}},\"timing\":{},\"gpu\":{},\"checkpoint\":{}}}",
                     jstr(VERSION),
                     backend_name,
                     search_backend,
@@ -7761,6 +7814,7 @@ fn main() {
                     cfg.threads,
                     cfg.seed,
                     jstr(outcome.stop_reason),
+                    wall_json(&outcome.wall),
                     outcome.generations,
                     jnum(elapsed),
                     cumulative_json,
@@ -7779,9 +7833,10 @@ fn main() {
                 }
             }
             Format::Ndjson => println!(
-                "{{\"event\":\"done\",\"interim\":true,\"generations_run\":{},\"stop_reason\":{},\"elapsed_seconds\":{},\"timing\":{},\"gpu\":{},\"checkpoint\":{}}}",
+                "{{\"event\":\"done\",\"interim\":true,\"generations_run\":{},\"stop_reason\":{},{}\"elapsed_seconds\":{},\"timing\":{},\"gpu\":{},\"checkpoint\":{}}}",
                 outcome.generations,
                 jstr(outcome.stop_reason),
+                wall_json(&outcome.wall),
                 jnum(elapsed),
                 timing.json(),
                 gpu,
@@ -7791,7 +7846,8 @@ fn main() {
         }
         if !quiet {
             eprintln!(
-                "# interim chunk: stopped on time_budget at generation {}, search state saved{}; no report was written",
+                "# interim chunk: stopped on {} at generation {}, search state saved{}; no report was written",
+                if outcome.wall.final_deferred { "the final reserve (--final-reserve)" } else { "time_budget" },
                 outcome.generations,
                 last_saved
                     .as_ref()
@@ -9478,7 +9534,7 @@ fn main() {
                 None => backend_json,
             };
             let result_json = format!(
-                "{{{}{}\"tool\":\"rcsr\",\"version\":{},\"seed\":{},\"metric\":{},\"fitting\":{},\"target\":{},\"variables\":[{}],\"variables_detail\":[{}],\"weight_column\":{},\"weight_sum\":{},\"weight_rows\":{},\"weight_positive_rows\":{},\"train_rows\":{},\"test_rows\":{},\"split\":{},\"lockbox\":{},\"target_spec\":{},\"book\":{{\"missing_score\":{}}},\"preparation\":{},\"generations_run\":{},\"search\":{{\"candidates_evaluated\":{}{}}},\"converged_early\":{},\"stop_reason\":{},\"convergence\":{},\"elapsed_seconds\":{},\"timing\":{},\"gpu\":{},\"dispatch\":{},\"checkpoint\":{},\"null_control\":{},\"baselines\":{},\"residual_tests\":{},\"cross_validation\":{},\"stability\":{},\"validation_hv\":{}{},\"qd\":{},\"seeds\":[{}],\"pareto\":[{}]}}",
+                "{{{}{}\"tool\":\"rcsr\",\"version\":{},\"seed\":{},\"metric\":{},\"fitting\":{},\"target\":{},\"variables\":[{}],\"variables_detail\":[{}],\"weight_column\":{},\"weight_sum\":{},\"weight_rows\":{},\"weight_positive_rows\":{},\"train_rows\":{},\"test_rows\":{},\"split\":{},\"lockbox\":{},\"target_spec\":{},\"book\":{{\"missing_score\":{}}},\"preparation\":{},\"generations_run\":{},\"search\":{{\"candidates_evaluated\":{}{}}},\"converged_early\":{},\"stop_reason\":{},{}\"convergence\":{},\"elapsed_seconds\":{},\"timing\":{},\"gpu\":{},\"dispatch\":{},\"checkpoint\":{},\"null_control\":{},\"baselines\":{},\"residual_tests\":{},\"cross_validation\":{},\"stability\":{},\"validation_hv\":{}{},\"qd\":{},\"seeds\":[{}],\"pareto\":[{}]}}",
                 search_meta_json, // #85 #86
                 backend_json,     // #141
                 jstr(VERSION),
@@ -9520,6 +9576,7 @@ fn main() {
                 ),
                 outcome.converged_early,
                 jstr(outcome.stop_reason),
+                wall_json(&outcome.wall),
                 // #18: the four convergence numbers.
                 outcome.convergence.json(),
                 jnum(elapsed),
@@ -11622,6 +11679,16 @@ fn parse_uint<T: std::str::FromStr>(name: &str, v: &str) -> T {
     parse_flag(name, v, "a non-negative integer", |_| true)
 }
 
+/// #1019: the process-clock fields of a run.json, as `"k":v,` pairs, each followed by a comma.
+fn wall_json(w: &rcsr::wall_budget::WallReport) -> String {
+    format!(
+        "\"budget_clock\":{},\"wall_budget_exceeded_in_prep\":{},\"final_deferred\":{},",
+        w.budget_clock().map_or_else(|| "null".to_string(), jstr),
+        w.exceeded_in_prep,
+        w.final_deferred
+    )
+}
+
 fn parse_nonneg(name: &str, v: &str) -> f64 {
     parse_flag(name, v, "a finite number >= 0", |x: &f64| x.is_finite() && *x >= 0.0)
 }
@@ -11993,7 +12060,7 @@ OPTIONS:
                              scored_by=cpu_f64
   --vars <a,b,...>           feature columns (default: all numeric except target,
                              time and group)
-  --time <col>               time/ordering column (numbers or YYYY-MM-DD)
+  --time <col>               time/ordering column (numbers or YYYY-MM-DD; the year has four digits)
   --group-by <col>           panel group column; positions and costs are per
                              group and rows sharing a timestamp are equal-weighted
   --window <spec>            LABEL,TRAIN_START,TRAIN_END,TEST_START,TEST_END
@@ -12271,7 +12338,9 @@ OPTIONS:
                              symbols; p is null under 20 distinct shifts; with
                              D <= B distinct shifts all D are evaluated once and
                              p = (1+count)/(D+1))
-                             (default 0 = off); p = (1+count)/(B+1)
+                             (default 0 = off); p = (1+count)/(B+1); a p is null
+                             when its statistic is undefined, and draws that are
+                             not finite are left out of the count and of B
   --trials <N>               total trials behind the candidates, the N of the
                              DSR. Default: the run's candidates_evaluated when a
                              window is in sample (the front size when the run has no
@@ -12299,7 +12368,11 @@ OPTIONS:
                              the ledger it names is re-hashed (mismatch: exit 3); a --lockbox
                              range overlapping it is refused (exit 2)
   --lockbox <START,END|none>
-                             locked test, UTC half-open. Order: this flag, the range
+                             locked test, UTC half-open. START and END are epoch
+                             seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible
+                             date or clock, another form, or an 8-digit compact date such
+                             as 20300601 is refused (exit 2).
+                             Order: this flag, the range
                              declared with --data (store manifest, schema or sidecar),
                              else the protocol default 2025-07-01,2026-07-01. On undeclared
                              data a flag adds to the default. A flag

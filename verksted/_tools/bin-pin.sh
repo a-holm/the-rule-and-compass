@@ -4,9 +4,10 @@
 # <name>.rev (git -C <worktree> rev-parse HEAD, with -dirty appended when `git status --porcelain` is not empty),
 # then runs the copy (before it is moved into place) with --version under `env -i PATH=$PATH`: a binary that still needs its build directory fails here.
 # Refuses an ELF binary whose RUNPATH or RPATH points into a build directory or whose NEEDED lists librcsrcuda.
-# Refuses when <dest-dir>/<name> exists with a different sha256. Refuses the worktree named default-ab-run.
+# The sha256 is the hash of the pinned copy; an identical re-pin never rewrites the record (it writes missing record files only).
+# Refuses a source that changes during the copy. Refuses when <dest-dir>/<name> exists with a different sha256. Refuses the worktree named default-ab-run.
 # Writes: <dest-dir>/<name>, <dest-dir>/<name>.sha256, <dest-dir>/<name>.rev; <dest-dir>/<name>.failed when the copy does not run.
-# Exit: 0 pinned (or already pinned identically); 1 missing binary, copy fails to run, or a different pin exists; 2 usage.
+# Exit: 0 pinned (or already pinned identically, also from another revision: the first record stands); 1 missing binary, source changed during the copy, copy fails to run, or a different pin exists; 2 usage.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -56,27 +57,51 @@ for name in "$@"; do
     rc=1
     continue
   fi
-  sum=$(sha256sum "$src" | awk '{print $1}')
+  mkdir -p "$dest"
+  tmp=$dest/.$name.$$
+  cp "$src" "$tmp" && chmod +x "$tmp" || { rm -f "$tmp"; echo "bin-pin: copy of $name failed" >&2; rc=1; continue; }
+  sum=$(sha256sum "$tmp" | awk '{print $1}')
+  if ! cmp -s "$src" "$tmp"; then
+    rm -f "$tmp"
+    echo "bin-pin: $src changed during the copy; pin again when the build has ended" >&2
+    rc=1
+    continue
+  fi
+  have=
   if [ -e "$dest/$name" ]; then
     have=$(sha256sum "$dest/$name" | awk '{print $1}')
     if [ "$have" != "$sum" ]; then
+      rm -f "$tmp"
       echo "bin-pin: $dest/$name exists with a different sha256" >&2
       rc=1
       continue
     fi
   fi
-  mkdir -p "$dest"
-  tmp=$dest/.$name.$$
-  cp "$src" "$tmp" && chmod +x "$tmp" || { echo "bin-pin: copy of $name failed" >&2; rc=1; continue; }
   if ! env -i PATH="$PATH" "$tmp" --version > /dev/null 2>&1; then
     mv -f "$tmp" "$dest/$name.failed"
     echo "bin-pin: the copy of $name fails to run with --version under env -i; kept as $dest/$name.failed" >&2
     rc=1
     continue
   fi
-  mv -f "$tmp" "$dest/$name"
-  printf '%s  %s\n' "$sum" "$name" > "$dest/$name.sha256"
-  printf '%s\n' "$rev" > "$dest/$name.rev"
+  if [ -n "$have" ]; then
+    rm -f "$tmp"
+  else
+    mv -f "$tmp" "$dest/$name"
+  fi
+  if [ ! -e "$dest/$name.sha256" ]; then
+    printf '%s  %s\n' "$sum" "$name" > "$tmp.sha256"
+    mv -f "$tmp.sha256" "$dest/$name.sha256"
+  fi
+  if [ ! -e "$dest/$name.rev" ]; then
+    printf '%s\n' "$rev" > "$tmp.rev"
+    mv -f "$tmp.rev" "$dest/$name.rev"
+  else
+    old=$(cat "$dest/$name.rev")
+    if [ "$old" != "$rev" ]; then
+      echo "bin-pin: $dest/$name is already pinned at $old; the worktree is at $rev; nothing written"
+      continue
+    fi
+  fi
   echo "pinned $dest/$name sha256=$sum rev=$rev"
 done
 exit "$rc"

@@ -7,6 +7,7 @@ unset RCSR_CRATE
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib/machine.sh"
 . "$HERE/lib/fakes.sh"
+wall_clock_guard "$@"
 RC=$HERE/../rc-run.sh
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -220,6 +221,8 @@ chmod +x "$T/bin/leave-children"
 lockreal=$(readlink -f "$T/oc/full-suite.lock")
 lock_holders() { find /proc/[0-9]*/fd -lname "$lockreal" 2> /dev/null | cut -d/ -f3 | grep -vx "$bystander"; }
 alive() { [ -r "/proc/$1/stat" ] && [ "$(cut -d' ' -f3 "/proc/$1/stat")" != Z ]; }
+# gone <pid>...: block until each pid has ended (a zombie counts)
+gone() { local p; for p in "$@"; do RCSR_POLL=0.1 RCSR_WAIT_LOCKS="$T/waits" bash "$HERE/../wait-for.sh" --pid "$p" --timeout 60 > /dev/null 2>&1 || return 1; done; }
 tail -f /dev/null 8> "$T/oc/full-suite.lock" &
 bystander=$!
 trap 'kill -KILL "$bystander" $(cat "$T"/pid-* 2> /dev/null) 2> /dev/null; rm -rf "$T"' EXIT
@@ -236,10 +239,49 @@ FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; 
 check clean-run-rc "$r" "0"
 hasnt clean-run-quiet "$log" 'lock-run:'
 
+# exit window: a holder that has been sent TERM keeps the flock until it has ended, so gone is the barrier before the next case.
+# slow-exit takes the flock, and on TERM stays alive until a line arrives on the release fifo
+cat > "$T/bin/slow-exit" <<'STUB'
+#!/usr/bin/env bash
+. "$FIFO_LIB"
+exec 8> "$FAKE_DIR/oc/full-suite.lock"
+flock -n 8 || { fifo_put "$FAKE_DIR/fifo/slow-ready" fail; exit 1; }
+trap 'fifo_line "$FAKE_DIR/fifo/slow-release" 60; exit 0' TERM
+tail -f /dev/null 8>&- > /dev/null 2>&1 &
+echo $! > "$FAKE_DIR/pid-slow-tail"
+fifo_put "$FAKE_DIR/fifo/slow-ready" ready
+while :; do wait; done
+STUB
+chmod +x "$T/bin/slow-exit"
+mkdir -p "$T/fifo"
+fifo_make "$T/fifo/slow-ready" "$T/fifo/slow-release"
+FAKE_DIR=$T "$T/bin/slow-exit" > /dev/null 2>&1 &
+slow=$!
+fifo_read "$T/fifo/slow-ready" slow-exit-ready
+kill -TERM "$slow"
+check slow-exit-holds "$(lock_holders | grep -cx "$slow")" "1"
+FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; r=$?
+check slow-exit-lock-busy-rc "$r" "75"
+RCSR_POLL=0.1 RCSR_WAIT_LOCKS="$T/waits" bash "$HERE/../wait-for.sh" --pid "$slow" --timeout 1 > /dev/null 2>&1; r=$?
+check slow-exit-gone-blocks "$r" "124"
+fifo_put "$T/fifo/slow-release" go
+gone "$slow"; r=$?
+check slow-exit-gone-rc "$r" "0"
+check slow-exit-no-holder "$(lock_holders | tr '\n' ' ')" ""
+FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; r=$?
+check slow-exit-lock-free-rc "$r" "0"
+wait "$slow" 2> /dev/null
+
 # guard: lock-run signals only processes that share the flock of its own hold. Every path here is the temp dir; $T/oc/full-suite.lock
 # stands for the machine lock that rc-run.sh used to scan whatever lock the lock script took.
-holder_pid() { ( exec 7> "$1"; flock -n 7 && exec tail -f /dev/null > /dev/null 2>&1 ) & echo $!; }
+holder_pid() {
+  rm -f "$T/holder-ready"
+  ( exec 7> "$1"; flock -n 7 && { echo ready > "$T/holder-ready"; exec tail -f /dev/null > /dev/null 2>&1; } ) &
+  RCSR_POLL=0.1 RCSR_WAIT_LOCKS="$T/waits" bash "$HERE/../wait-for.sh" --file "$T/holder-ready" --timeout 60 > /dev/null 2>&1
+  echo $!
+}
 other=$(holder_pid "$T/oc/full-suite.lock")
+check guard-holder-ready "$(lock_holders | grep -cx "$other")" "1"
 trap 'kill -KILL "$bystander" "$other" $(cat "$T"/pid-* 2> /dev/null) 2> /dev/null; rm -rf "$T"' EXIT
 # a hold of another lock file: the holder of the standing lock file survives and nothing is signalled
 FAKE_LOCK=$T/second.lock FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- leave-children > /dev/null 2>&1; r=$?
@@ -248,6 +290,7 @@ check guard-other-lock-holder-kept "$(alive "$other" && echo alive || echo gone)
 check guard-other-lock-children-left "$(alive "$(cat "$T/pid-same-session")" && echo alive || echo gone)" "alive"
 has guard-other-lock-logged "$log" '^lock-run: no flock held by this process; nothing will be signalled$'
 kill -KILL $(cat "$T/pid-same-session" "$T/pid-other-session") 2> /dev/null
+gone $(cat "$T/pid-same-session" "$T/pid-other-session")
 # a lock script that takes no flock: nothing is signalled, the children are left alone and the log says so
 sed -i '/^flock -n 9/d' "$T/lock.sh"
 # the caller holds an unrelated flock too (as the build slot does for cargo): it is not this hold and is never signalled
@@ -258,13 +301,14 @@ check guard-no-flock-child-kept "$(alive "$(cat "$T/pid-same-session")" && echo 
 has guard-no-flock-logged "$log" '^lock-run: no flock held by this process; nothing will be signalled$'
 hasnt guard-no-flock-no-signal "$log" 'ended pids'
 kill -KILL "$other" $(cat "$T/pid-same-session" "$T/pid-other-session") 2> /dev/null
+gone "$other" $(cat "$T/pid-same-session" "$T/pid-other-session")
 
 # nested: the caller already shares the flock on the lock file with a sibling (a test that runs under the lock and calls
 # rc-run.sh with a stub lock script). lock-run is not the sole holder at start: nothing is signalled, the caller and its sibling live
 cat > "$T/nested.sh" <<'STUB'
 #!/usr/bin/env bash
 exec 9> "$T/oc/full-suite.lock"
-flock -n 9 || exit 1
+flock -n 9 || { echo flock-busy > "$T/nested-rc"; exit 1; }
 tail -f /dev/null > /dev/null 2>&1 &
 echo $! > "$T/pid-sibling"
 rc=0
@@ -273,12 +317,14 @@ echo "$rc" > "$T/nested-rc"
 STUB
 export T
 printf '#!/usr/bin/env bash\nexec "$@"\n' > "$T/lock.sh"
+check nested-no-prior-holder "$(lock_holders | tr '\n' ' ')" ""
 rc bash "$T/nested.sh" bash "$RC" run "$T/wt" 9 t --cuda -- leave-children
 check nested-rc "$(cat "$T/nested-rc" 2> /dev/null)" "3"
 check nested-sibling-kept "$(alive "$(cat "$T/pid-sibling")" && echo alive || echo gone)" "alive"
 check nested-child-kept "$(alive "$(cat "$T/pid-same-session")" && echo alive || echo gone)" "alive"
 has nested-logged "$log" '^lock-run: this process is not the sole holder of the flock '
 kill -KILL "$(cat "$T/pid-sibling")" $(cat "$T/pid-same-session" "$T/pid-other-session") 2> /dev/null
+gone "$(cat "$T/pid-sibling")" $(cat "$T/pid-same-session" "$T/pid-other-session")
 
 # --- review findings: ownership, group signals, TERM to lock-run, timeout -k. Every path is in the temp dir.
 flock_stub() { # a lock script that takes the flock on $T/oc/full-suite.lock, as one-full-suite.sh does
@@ -295,13 +341,16 @@ mkdir -p "$T/fifo"
 cat > "$T/bin/b-holds" <<'STUB'
 #!/usr/bin/env bash
 # b-holds <ready fifo>: B takes its own flock on the lock path, reports ready or fail, and blocks holding it
+. "$FIFO_LIB"
 exec 7> "$FAKE_DIR/oc/full-suite.lock"
-if flock -n 7; then echo ready > "$1"; exec tail -f /dev/null > /dev/null 2>&1; fi
-echo fail > "$1"
+if flock -n 7; then fifo_put "$1" ready; exec tail -f /dev/null > /dev/null 2>&1; fi
+fifo_put "$1" fail
 STUB
 chmod +x "$T/bin/b-holds"
-cleanup_pids() { kill -KILL $(cat "$T"/pid-* 2> /dev/null) 2> /dev/null; rm -f "$T"/pid-*; }
+cleanup_pids() { local p; p=$(cat "$T"/pid-* 2> /dev/null); kill -KILL $p 2> /dev/null; gone $p; rm -f "$T"/pid-*; }
 
+fault oc-missing && rm -rf "$T/oc"
+fault no-b-holds && mv "$T/bin/b-holds" "$T/bin/b-holds.off"
 # finding 1a: the lock file is replaced (rm, then a new hold B creates a new inode): B is never signalled
 cat > "$T/bin/replace-lock" <<'STUB'
 #!/usr/bin/env bash
@@ -309,10 +358,11 @@ trap '' TERM
 tail -f /dev/null > /dev/null 2>&1 &
 echo $! > "$FAKE_DIR/pid-held"
 rm -f "$FAKE_DIR/oc/full-suite.lock"
-rm -f "$FAKE_DIR/fifo/b"; mkfifo "$FAKE_DIR/fifo/b"
+. "$FIFO_LIB"
+fifo_make "$FAKE_DIR/fifo/b"
 b-holds "$FAKE_DIR/fifo/b" &
 echo $! > "$FAKE_DIR/pid-b"
-read -r _ < "$FAKE_DIR/fifo/b"
+fifo_line "$FAKE_DIR/fifo/b" || { echo "fifo-timeout: no line from b-holds" >&2; exit 98; }
 exit 3
 STUB
 chmod +x "$T/bin/replace-lock"
@@ -323,6 +373,7 @@ check lost-replaced-b-kept "$(alive "$(cat "$T/pid-b")" && echo alive || echo go
 check lost-replaced-held-kept "$(alive "$(cat "$T/pid-held")" && echo alive || echo gone)" "alive"
 has lost-replaced-logged "$log" '^lock-run: ownership of the flock is gone'
 cleanup_pids
+fault oc-missing && fault_stop
 
 # finding 1b: a descendant releases the flock (flock -u) and a new hold B locks the same inode: B is never signalled
 cat > "$T/bin/release-lock" <<'STUB'
@@ -331,10 +382,11 @@ trap '' TERM
 flock -u 9
 tail -f /dev/null > /dev/null 2>&1 &
 echo $! > "$FAKE_DIR/pid-held"
-rm -f "$FAKE_DIR/fifo/b"; mkfifo "$FAKE_DIR/fifo/b"
+. "$FIFO_LIB"
+fifo_make "$FAKE_DIR/fifo/b"
 b-holds "$FAKE_DIR/fifo/b" &
 echo $! > "$FAKE_DIR/pid-b"
-read -r _ < "$FAKE_DIR/fifo/b"
+fifo_line "$FAKE_DIR/fifo/b" || { echo "fifo-timeout: no line from b-holds" >&2; exit 98; }
 exit 3
 STUB
 chmod +x "$T/bin/release-lock"
@@ -345,6 +397,7 @@ check lost-released-b-kept "$(alive "$(cat "$T/pid-b")" && echo alive || echo go
 check lost-released-held-kept "$(alive "$(cat "$T/pid-held")" && echo alive || echo gone)" "alive"
 has lost-released-logged "$log" '^lock-run: ownership of the flock is gone'
 cleanup_pids
+fault no-b-holds && fault_stop
 
 # finding 3: no group signals. A process that closed the lock fd and stayed in the session is not signalled; one that kept it is
 cat > "$T/bin/close-fd" <<'STUB'
@@ -372,15 +425,17 @@ trap 'exit 7' TERM
 ( trap '' TERM; exec tail -f /dev/null > /dev/null 2>&1 ) &
 echo $! > "$FAKE_DIR/pid-held"
 echo "$$" > "$FAKE_DIR/pid-block"
-echo "$PPID" > "$FAKE_DIR/fifo/ready"
+. "$FIFO_LIB"
+fault block-dies && kill -KILL $$
+fifo_put "$FAKE_DIR/fifo/ready" "$PPID"
 wait
 STUB
 chmod +x "$T/bin/block"
 flock_stub
-rm -f "$T/fifo/ready"; mkfifo "$T/fifo/ready"
+fifo_make "$T/fifo/ready"
 FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- block > /dev/null 2>&1 &
 bg=$!
-read -r lockrun_pid < "$T/fifo/ready"
+if fifo_read "$T/fifo/ready" term-ready; then lockrun_pid=$REPLY; else lockrun_pid=$bg; fi
 kill -TERM "$lockrun_pid"
 wait "$bg"; r=$?
 check term-rc "$r" "7"
@@ -388,6 +443,7 @@ check term-held-gone "$(alive "$(cat "$T/pid-held")" && echo alive || echo gone)
 check term-block-gone "$(alive "$(cat "$T/pid-block")" && echo alive || echo gone)" "gone"
 check term-lockrun-gone "$(alive "$lockrun_pid" && echo alive || echo gone)" "gone"
 cleanup_pids
+fault block-dies && fault_stop
 
 # finding 2: the command runs under timeout -k; a stub case reads the log, a real timeout ends a command that ignores TERM
 check kill-after-stub "$(tail -n 1 "$T/timeouts.kill")" "30"
@@ -475,19 +531,20 @@ rc bash "$RC" cpu "$T/wt" 9 t -- "$T/wt/pkg/target/release/rcsr" > /dev/null 2>&
 check direct-rcsr-not-refused "$([ "$r" -ne 2 ] && echo yes || echo no)" "yes"
 
 # the same job twice at once: the second exits 3 naming the first pid and leaves the first log alone; another tag and a later rerun run
-mkfifo "$T/ready" "$T/go"
+fifo_make "$T/ready" "$T/go"
 cat > "$T/bin/wait-go" <<STUB
 #!/usr/bin/env bash
-echo "first started" 
-echo ready > "$T/ready"
-read -r _ < "$T/go"
+. "$FIFO_LIB"
+echo "first started"
+fifo_put "$T/ready" ready
+fifo_line "$T/go" || { echo "fifo-timeout: wait-go got no go line" >&2; exit 98; }
 STUB
 chmod +x "$T/bin/wait-go"
 rcenv=(env -u CARGO_TARGET_DIR RCSR_GATES="$T/gates" RCSR_SLOT_SCRIPT="$T/slot.sh" RCSR_LOCK_SCRIPT="$T/lock.sh"
   RCSR_XID_CMD="cat '$T/xid'" RCSR_MACHINE_DIR="$T/oc" RCSR_LOCAL="$T/local" PATH="$T/bin:$PATH" FAKE_TIMEOUT_LOG="$T/timeouts")
 "${rcenv[@]}" bash "$RC" cpu "$T/wt" 9 dup -- wait-go > /dev/null 2>&1 &
 first=$!
-read -r _ < "$T/ready"
+fifo_read "$T/ready" dup-ready
 duplog=$T/gates/issue9-dup.log
 "${rcenv[@]}" bash "$RC" cpu "$T/wt" 9 dup -- show-args > /dev/null 2> "$T/err"; r=$?
 check dup-rc "$r" "3"
@@ -496,7 +553,7 @@ check dup-log-kept "$(grep -c '^first started$' "$duplog")" "1"
 check dup-log-no-done "$(grep -c '^RC_DONE' "$duplog")" "0"
 "${rcenv[@]}" bash "$RC" cpu "$T/wt" 9 dup2 -- show-args > /dev/null 2>&1; check dup-other-tag-runs "$?" "0"
 "${rcenv[@]}" bash "$RC" cpu "$T/nogit" 9 dup -- show-args > /dev/null 2>&1; check dup-other-worktree-runs "$?" "0"
-echo go > "$T/go"
+fifo_put "$T/go" go
 wait "$first"; check dup-first-rc "$?" "0"
 "${rcenv[@]}" bash "$RC" cpu "$T/wt" 9 dup -- show-args > /dev/null 2>&1; check dup-rerun-after-end "$?" "0"
 
@@ -537,6 +594,46 @@ rc bash "$RC" run "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; check stamp-
 echo cpu > "$stamp"
 rc bash "$RC" test "$T/wt" 9 t --cuda -- show-args > /dev/null 2>&1; check stamp-test-rebuilds-rc "$?" "0"
 rc bash "$RC" cpu "$T/wt" 9 t -- show-args > /dev/null 2>&1; check stamp-cpu-mode-no-check "$?" "0"
+
+# --- #1432: a FIFO writer that never arrives ends the stub with a named failure (exit 98), never a hang
+mv "$T/bin/b-holds" "$T/bin/b-holds.off"
+flock_stub
+FIFO_WAIT=2 FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- replace-lock > /dev/null 2> "$T/err"; r=$?
+check fifo-dead-writer-nopath-replace "$r" "98"
+cleanup_pids
+FIFO_WAIT=2 FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- release-lock > /dev/null 2> "$T/err"; r=$?
+check fifo-dead-writer-nopath-release "$r" "98"
+cleanup_pids
+mv "$T/bin/b-holds.off" "$T/bin/b-holds"
+cat > "$T/bin/block-silent" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$T/bin/block-silent"
+fifo_make "$T/fifo/silent"
+FAKE_DIR=$T rc bash "$RC" run "$T/wt" 9 t --cuda -- block-silent > /dev/null 2>&1
+fifo_line "$T/fifo/silent" 1; r=$?
+check fifo-dead-writer-block "$([ "$r" -gt 128 ] && echo timeout || echo "rc=$r")" "timeout"
+out=$(fifo_read "$T/fifo/silent" fifo-named 1)
+check fifo-read-names-failure "$(grep -c '^FAIL fifo-named: ' <<<"$out")" "1"
+
+# a FIFO write opens read-write: it returns with no reader and no other writer
+mkfifo "$T/fifo/orphan"
+fifo_put "$T/fifo/orphan" x; check fifo-put-no-reader "$?" "0"
+
+# the wall-clock limit: a file that blocks is killed with its children, exit 124 and a line on stderr
+cat > "$T/wall.sh" <<STUB
+#!/usr/bin/env bash
+. "$HERE/lib/fakes.sh"
+wall_clock_guard "\$@"
+tail -f /dev/null > /dev/null 2>&1 &
+echo \$! > "$T/pid-wall"
+wait
+STUB
+env -u TEST_WALL_GUARD TEST_WALL_SECONDS=3 bash "$T/wall.sh" > /dev/null 2> "$T/err"; r=$?
+check wall-limit-rc "$r" "124"
+has wall-limit-msg "$T/err" '^wall.sh: wall-clock limit exceeded$'
+check wall-limit-child-gone "$(alive "$(cat "$T/pid-wall")" && echo alive || echo gone)" "gone"
 
 # -h prints the header
 check help-rc "$(bash "$RC" -h > "$T/h"; echo $?)" "0"

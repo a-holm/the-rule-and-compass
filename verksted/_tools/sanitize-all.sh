@@ -33,6 +33,7 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
 [ $# -ge 2 ] || { usage >&2; exit 2; }
+need_machine GATES SANITIZER
 wt=$1 id=$2
 shift 2
 only=()

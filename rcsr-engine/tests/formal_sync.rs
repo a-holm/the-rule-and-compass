@@ -270,21 +270,45 @@ fn golden_files_have_the_declared_shape() {
     for model in formal_vectors::MODELS {
         let text = formal_vectors::golden(model).expect("a generator for every name in MODELS");
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), formal_vectors::GOLDEN_COUNT + 2, "{model}");
+        let want = formal_vectors::lines_for(model, formal_vectors::GOLDEN_COUNT).expect("known model");
+        assert_eq!(lines.len(), want + 2, "{model}");
         let sig = formal_vectors::sig(model).expect("a signature for every name in MODELS");
         assert_eq!(lines[0], format!("rcsr-vec 1 {model} sig={sig}"));
-        assert_eq!(lines[lines.len() - 1], format!("end {}", formal_vectors::GOLDEN_COUNT));
-        assert!(formal_vectors::directed_len(model).expect("known model") <= formal_vectors::GOLDEN_COUNT);
+        assert_eq!(lines[lines.len() - 1], format!("end {want}"));
+        assert!(formal_vectors::directed_len(model).expect("known model") <= want);
         assert!(formal_vectors::vectors(model, 0, 1).is_none(), "a count below the directed set is refused");
     }
     assert!(formal_vectors::vectors("no_such_model", 5000, 1).is_none());
 }
 
-/// Every field of `ArithLaws` has a test of the same name in `ieee_order_laws.rs`, and no law
-/// test is left without a field.
+/// Names of the tests in `src`; `Err` names a test that carries `#[ignore`.
+fn law_tests(src: &str) -> Result<Vec<&str>, String> {
+    let mut tests = Vec::new();
+    let mut attrs: Vec<&str> = Vec::new();
+    for l in src.lines() {
+        let t = l.trim();
+        if t.starts_with("#[") {
+            attrs.push(t);
+        } else if let Some(n) = t.strip_prefix("fn ").and_then(|r| r.split_once('(')).map(|p| p.0) {
+            if attrs.contains(&"#[test]") {
+                if attrs.iter().any(|a| a.starts_with("#[ignore")) {
+                    return Err(format!("law test {n} is ignored"));
+                }
+                tests.push(n);
+            }
+            attrs.clear();
+        } else if !t.starts_with("//") {
+            attrs.clear();
+        }
+    }
+    Ok(tests)
+}
+
+/// Every field of `ArithLaws` has a test of the same name in `ieee_order_laws.rs`, no law test is
+/// left without a field, and no law test is `#[ignore]`d.
 #[test]
 fn law_fields_have_tests() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let root = root();
     let lean = std::fs::read_to_string(root.join("formal/core/RcsrCore/FlatBound/Interval/Laws.lean")).unwrap();
     let rust = std::fs::read_to_string(root.join("rcsr-engine/tests/ieee_order_laws.rs")).unwrap();
     let start = lean.find("structure ArithLaws").expect("structure ArithLaws");
@@ -293,20 +317,38 @@ fn law_fields_have_tests() {
         .filter_map(|l| l.strip_prefix("  ").filter(|r| !r.starts_with(' ')).and_then(|r| r.split_once(" : ∀")).map(|p| p.0))
         .collect();
     assert_eq!(fields.len(), 18, "fields of ArithLaws: {fields:?}");
-    let mut tests: Vec<&str> = Vec::new();
-    let mut next = false;
-    for l in rust.lines() {
-        if next {
-            if let Some(n) = l.strip_prefix("fn ").and_then(|r| r.split_once('(')).map(|p| p.0) {
-                tests.push(n);
-            }
-        }
-        next = l == "#[test]";
-    }
+    let tests = law_tests(&rust).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(law_tests("#[ignore]\n#[test]\nfn a() {}\n"), Err("law test a is ignored".to_string()));
+    assert_eq!(law_tests("#[test]\n#[ignore = \"x\"]\nfn b() {}\n"), Err("law test b is ignored".to_string()));
+    assert_eq!(law_tests("#[test]\n/// doc\nfn c() {}\n"), Ok(vec!["c"]));
+    assert_eq!(law_tests("fn helper() {}\n#[test]\nfn d() {}\n"), Ok(vec!["d"]));
     for f in &fields {
         assert!(tests.contains(f), "law {f} has no test");
     }
     for t in &tests {
         assert!(fields.contains(t) || *t == "model_constants", "test {t} names no law");
+    }
+}
+
+/// `rcsr-formal-vectors --bulk` is a pure function of the seed, and the vector lines of the file at
+/// count `n` are the first vector lines of the file at count `2n` from the same seed; a list model of P3
+/// keeps both counts below `BULK_MIN` (`docs/formal-verification.md`, Choice of the bulk vector count).
+#[test]
+fn bulk_vectors_are_deterministic_and_prefix_stable() {
+    for model in formal_vectors::MODELS {
+        let scale = formal_vectors::LIST_SCALE / formal_vectors::lines_for(model, formal_vectors::LIST_SCALE).expect("known model");
+        let n = (formal_vectors::directed_len(model).expect("directed set") + 300) * scale;
+        let rows = |count: usize, seed: u64| -> Vec<String> {
+            let text = formal_vectors::vectors(model, count, seed).expect("count covers the directed set");
+            let mut lines: Vec<String> = text.lines().skip(1).map(str::to_string).collect();
+            let want = formal_vectors::lines_for(model, count).expect("known model");
+            assert_eq!(lines.pop().expect("end line"), format!("end {want}"), "{model}");
+            lines
+        };
+        let k = formal_vectors::lines_for(model, n).expect("known model");
+        let a = rows(n, 7);
+        assert_eq!(a, rows(n, 7), "{model}: the same seed gives the same file");
+        assert_ne!(a, rows(n, 8), "{model}: another seed gives another file");
+        assert_eq!(a, rows(2 * n, 7)[..k], "{model}: the lines at count n are the first lines at count 2n");
     }
 }

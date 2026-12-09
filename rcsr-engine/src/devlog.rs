@@ -481,8 +481,8 @@ pub struct BookCounts {
     pub distinct: usize,
     /// Finite members with a book signature.
     pub signed: usize,
-    /// Finite members without one (loaded from a checkpoint written without
-    /// `--same-book-guard`, or scored by a route that reported no totals).
+    /// Finite members without one (scored by a route that reported
+    /// no totals).
     pub unsigned: usize,
     /// Distinct signatures among the signed members of each island.
     pub islands: Vec<usize>,
@@ -921,6 +921,9 @@ pub struct RunEnd {
     pub prune_s: f64,
     /// #495: exact finalist refit seconds.
     pub fit_refit_s: Option<f64>,
+    /// #1438: busy seconds of the least and the most loaded finalist refit worker.
+    pub fit_refit_busy_min_s: Option<f64>,
+    pub fit_refit_busy_max_s: Option<f64>,
     /// #858: seconds in the CPU check of device `+inf` scores (inside eval) and
     /// the full f64 passes it ran.
     pub eval_check_s: Option<f64>,
@@ -936,6 +939,8 @@ pub struct RunEnd {
     /// #855: the run was an interim chunk; the archive fields describe the
     /// search archive, not a reported front.
     pub interim: bool,
+    /// #1019: the process-clock budget of the run; written only when it acted.
+    pub wall_budget: crate::wall_budget::WallReport,
     /// Log bookkeeping: events written, bytes, events dropped by the cap.
     pub events: u64,
     pub bytes: u64,
@@ -951,7 +956,7 @@ pub fn run_end_json(r: &RunEnd) -> String {
          \"json\":{},\"peak_rss_bytes\":{},\"gpu_wall_s\":{},\"device_hours\":{},\
          \"device_seconds_incl_fit\":{},\"device_fraction_of_run\":{},\
          \"run_wall_s\":{},\"device_busy_s\":{},\"duty_run\":{},\"unaccounted_s\":{},\
-         \"fit_kernel_s\":{},\"fit_kernel_lm_s\":{},\"fit_kernel_polish_s\":{},\"fit_fallback_s\":{},\"fit_refit_s\":{},\"eval_check_s\":{},\"eval_check_full_passes\":{},\"fit_refits\":{},\"fit_calls\":{},\"fit_candidates\":{},\"fit_call_s_max\":{},\
+         \"fit_kernel_s\":{},\"fit_kernel_lm_s\":{},\"fit_kernel_polish_s\":{},\"fit_fallback_s\":{},\"fit_refit_s\":{},\"fit_refit_busy_min_s\":{},\"fit_refit_busy_max_s\":{},\"eval_check_s\":{},\"eval_check_full_passes\":{},\"fit_refits\":{},\"fit_calls\":{},\"fit_candidates\":{},\"fit_call_s_max\":{},\
          \"irls_reweighted\":{},\
          \"prune\":{{\"fits\":{},\"accepted\":{},\"seconds\":{}}},{}\
          \"events\":{},\"bytes\":{},\"dropped\":{},\"end\":{}}}",
@@ -989,6 +994,8 @@ pub fn run_end_json(r: &RunEnd) -> String {
         opt_num(r.fit_kernel_polish_s),
         opt_num(r.fit_fallback_s),
         opt_num(r.fit_refit_s),
+        opt_num(r.fit_refit_busy_min_s),
+        opt_num(r.fit_refit_busy_max_s),
         opt_num(r.eval_check_s),
         match r.eval_check_full_passes {
             Some(n) => n.to_string(),
@@ -1005,7 +1012,13 @@ pub fn run_end_json(r: &RunEnd) -> String {
         r.prune_fits,
         r.prune_accepted,
         num(r.prune_s),
-        if r.interim { "\"interim\":true," } else { "" },
+        format!(
+            "{}{}{}{}",
+            if r.interim { "\"interim\":true," } else { "" },
+            r.wall_budget.budget_clock().map_or(String::new(), |c| format!("\"budget_clock\":\"{}\",", c)),
+            if r.wall_budget.exceeded_in_prep { "\"wall_budget_exceeded_in_prep\":true," } else { "" },
+            if r.wall_budget.final_deferred { "\"final_deferred\":true," } else { "" },
+        ),
         r.events,
         r.bytes,
         r.dropped,
@@ -1724,5 +1737,21 @@ mod tests {
             Json::parse(&end).unwrap().get("stop").and_then(|v| v.as_str()),
             Some("patience")
         );
+    }
+
+    /// #1438: `run_end` prints the refit worker busy seconds, and `null` when there is no device ledger.
+    #[test]
+    fn run_end_prints_the_refit_busy_spread() {
+        let end = run_end_json(&RunEnd {
+            fit_refit_busy_min_s: Some(1.25),
+            fit_refit_busy_max_s: Some(2.5),
+            ..RunEnd::default()
+        });
+        let parsed = Json::parse(&end).unwrap();
+        assert_eq!(parsed.get("fit_refit_busy_min_s").and_then(|v| v.as_f64()), Some(1.25));
+        assert_eq!(parsed.get("fit_refit_busy_max_s").and_then(|v| v.as_f64()), Some(2.5));
+        let none = Json::parse(&run_end_json(&RunEnd::default())).unwrap();
+        assert!(none.get("fit_refit_busy_min_s").is_some_and(|v| v.as_f64().is_none()));
+        assert!(none.get("fit_refit_busy_max_s").is_some_and(|v| v.as_f64().is_none()));
     }
 }

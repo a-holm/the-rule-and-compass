@@ -7,7 +7,7 @@ Files:
 * `rcsr-engine/tests/common/h1_mini.rs`: the panel generator, 8 groups of 5,000 bars (40,000 rows), on top of the synthetic panel of `tests/common/synth_panel.rs`. The same seed gives the same bytes (`tests/h1_mini.rs`). No data file is committed.
 * `scripts/h1-mini/panel.rs`: prints the panel CSV for a seed. `h1-mini.sh prep` builds it with `rustc -O`.
 * `scripts/h1-mini/h1-mini.sh`: `prep` (import and enrich with the binary under test) and `run` (one arm).
-* `scripts/h1-mini/hash.sh`, `strip.jq`, `strip-chunk.jq` and `strip-ticket.jq`: the hash set H and the strip lists.
+* `scripts/h1-mini/hash.sh`, `strip.jq` and `strip-ticket.jq`: the hash set H and the strip lists.
 
 ## The run
 
@@ -15,9 +15,11 @@ Files:
 
 `<chunks>` 1 runs 30 generations in one process. `<chunks>` 3 runs up to three processes as a pilot unit does: the first two with `--time-budget 10 --interim-chunk`, the last resumes and runs to generation 30. The generation each chunk stopped at goes to `<out>/chunks.txt`. The chunk boundaries depend on the clock; the hashes must not.
 
+`H1_MINI_BACKEND=cpu` with `H1_MINI_CPU_REFIT=1` runs the same fixture with `--metric absolute --fit-irls reweighted-final`, so the exact finalist refit (`refit_exact`) runs on the CPU without a device. The flags differ from the device arm, so hashes of this variant are compared only with other arms of the same variant. The run has no device ledger: `fit_refit_busy_min_s` and `fit_refit_busy_max_s` are `null` in its dev log.
+
 ## The hash set H
 
-`hash.sh <out>` prints nine lines `<name> <sha256>`. It reads `grep`, `jq` and `sha256sum` only and prints no run value.
+`hash.sh <out>` prints eight lines `<name> <sha256>`. It reads `grep`, `jq` and `sha256sum` only and prints no run value.
 
 | name | input |
 |---|---|
@@ -29,7 +31,6 @@ Files:
 | `run_pareto_expressions` | `[.pareto[].expression_exact]` |
 | `run_finalist` | `.objective.finalist.expression_exact` |
 | `run_stripped` | `run.json` after the strip list S, `jq -S -c` |
-| `run_stripped_chunked` | `run.json` after `strip-chunk.jq` (S plus the per-process counters `.search.books` and `.search.fit_accept`) |
 
 `build` and `config` lines of the checkpoint are not hashed.
 
@@ -50,8 +51,8 @@ The pinned base binary must reproduce itself before any new binary is judged aga
 
 If a control fails, no new binary can meet D70 condition 3.
 
-Control 1 gives equal H with `strip.jq` (S). Control 2 gives equal values on every line of H except `run_stripped`: `.search.books` and `.search.fit_accept` count per process, so a chunked run differs from a straight run there. `run_stripped_chunked` is equal. Compare runs of different chunking with `run_stripped_chunked`.
+Controls 1 and 2 give equal H with `strip.jq` (S) when the last process of the chunked arm runs a generation. When a chunk stops on generation 30 itself, the last process only reports and `.objective.backend_reason` differs between the arms (seen with seed 11 on the CPU backend, `H1_MINI_CHUNK_SECONDS=1`). `.search.books` and `.search.fit_accept` are in H: the checkpoint carries the `fit_accept` totals and the `books` signatures, so a chunked run reports the whole run (`tests/h1_mini.rs` runs the straight and the chunked arm on the CPU).
 
-`run_stripped` and `run_stripped_chunked` depend on the store directory: the stripped `run.json` keeps `.target_spec.path` and `.lockbox.declared_in[0].file`. Runs compared by these two lines must use the same store directory; the other seven lines do not depend on it. The strip lists stay the frozen D73 lists.
+`run_stripped` depends on the store directory: the stripped `run.json` keeps `.target_spec.path` and `.lockbox.declared_in[0].file`. Runs compared by this line must use the same store directory; the other seven lines do not depend on it. The strip lists stay the frozen D73 lists.
 
 `strip-ticket.jq` is the shorter list proposed in the issue (`.timing`, `.elapsed_seconds`, `.gpu`, `.dispatch.route_ledger`, `.checkpoint.resumed_from`, `.checkpoint.saved_to` and every key ending in `_s`, `_seconds` or `_per_s`). It leaves `.baselines.knn.seconds` and `.search.cumulative.device_hours` unstable in control 1, so it is not used for H.

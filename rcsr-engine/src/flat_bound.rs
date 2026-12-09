@@ -11,13 +11,16 @@
 //!   and never reordered, so round-to-nearest corner arithmetic bounds the
 //!   evaluator's value without widening.
 //! * `exp` and `tanh` are libm calls and are not correctly rounded. Each
-//!   endpoint is widened by [`ULPS`] ulps, then clamped to the codomain of the
-//!   true function. With a per-point error of at most `E` ulps, `libm(x)` can
-//!   exceed `libm(y)` for `x < y` by `2E` ulps, and twice that across a binade
-//!   boundary (an ulp of the upper binade is two ulps of the lower one). glibc
-//!   documents `E = 1` for `exp` and `E = 2` for `tanh`, so `4E = 8` ulps cover
-//!   the documented bounds; the condition is a libm error of at most `ULPS / 4`
-//!   ulps per point, or a monotone libm.
+//!   endpoint is widened by [`ULPS`] float steps, then clamped to the codomain
+//!   of the true function. Let `E` be the largest libm error in ulps of the
+//!   exact value. For `x <= y` the library may return `libm(y)` below
+//!   `libm(x)`: by at most `floor(2E)` steps inside one binade, and by up to
+//!   `steps(E) = 3 floor(E) + c` steps when the exact values sit at a binade
+//!   boundary (a step below the boundary is half a step above it; `c` is 0, 1,
+//!   2 for `frac(E)` below 0.5, below 0.75, and from 0.75 up). The rule is
+//!   sound when `steps(E) <= ULPS`, or when the libm is monotone.
+//!   `libm_ref::libm_error_below_widening_budget` measures `E` on the host
+//!   and checks the inequality.
 //! * Every supported operator maps a NaN input to NaN, so a NaN row never
 //!   becomes a number downstream. The bound covers the non-NaN values only.
 //! * Any other operator gives no bound.
@@ -25,18 +28,16 @@
 use crate::expr::{Node, Op};
 use std::hint::black_box;
 
+#[cfg(test)]
+mod libm_ref;
 pub mod rows;
 
 /// Pieces kept per node and per column.
 pub const MAX_PIECES: usize = 6;
-/// libm widening in ulps on each side of an `exp` or `tanh` endpoint: `2E`
-/// for a monotonicity break of two points with error `E`, doubled across a
-/// binade boundary, with the documented glibc maximum `E = 2` (`tanh`).
+/// libm widening in float steps on each side of an `exp` or `tanh` endpoint.
+/// Sound when `steps(E) <= ULPS` for the libm error `E` in ulps (module doc);
+/// the `libm_ref` tests measure `E`.
 const ULPS: u32 = 8;
-
-/// The documented glibc error bound the widening must cover, in ulps.
-#[cfg(test)]
-const DOCUMENTED_LIBM_ULPS: u32 = 2;
 /// The protected division cuts the divisor at this magnitude.
 const GUARD: f64 = 1e-12;
 /// `exp` returns `+inf` above this argument.
@@ -562,21 +563,6 @@ mod tests {
     #[test]
     fn gradual_underflow_holds_by_default() {
         assert!(gradual_underflow());
-    }
-
-    #[test]
-    fn libm_widening_covers_the_documented_bound() {
-        assert!(ULPS >= 4 * DOCUMENTED_LIBM_ULPS);
-        let down = |v: f64| (0..4 * DOCUMENTED_LIBM_ULPS).fold(v, |v, _| v.next_down());
-        let up = |v: f64| (0..4 * DOCUMENTED_LIBM_ULPS).fold(v, |v, _| v.next_up());
-        for x in [-30.0f64, -1.0, 0.3, 1.0, 17.0, 300.0] {
-            let a = Iv { lo: x, hi: x };
-            let e = exp_guarded(a);
-            assert!(e.lo <= down(x.exp()) && up(x.exp()) <= e.hi, "exp {x}");
-            let t = tanh(a);
-            let (lo, hi) = (down(x.tanh()).max(-1.0), up(x.tanh()).min(1.0));
-            assert!(t.lo <= lo && hi <= t.hi, "tanh {x}");
-        }
     }
 
     #[test]

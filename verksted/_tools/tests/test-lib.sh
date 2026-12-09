@@ -20,8 +20,15 @@ check() {
     fails=$((fails + 1))
   fi
 }
-# Run a snippet with lib.sh sourced and every RCSR_* variable unset except those passed as args.
+# Run a snippet after lib.sh and need_machine for all four keys, with every RCSR_* variable unset except those passed as args. lib0 sources lib.sh only.
 lib() {
+  local snippet=$1
+  shift
+  env -u RCSR_ROOT -u RCSR_BASE -u RCSR_GATES -u RCSR_MACHINE_DIR -u RCSR_SLOT_SCRIPT \
+    -u RCSR_LOCK_SCRIPT -u RCSR_SANITIZER -u RCSR_XID_CMD -u RCSR_CRATE -u RCSR_LOCAL RCSR_LOCAL="$DEFLOCAL" "$@" \
+    bash -c "set -uo pipefail; source '$LIB'; need_machine GATES MACHINE_SCRIPTS SANITIZER CUDA_ARCH; $snippet"
+}
+lib0() {
   local snippet=$1
   shift
   env -u RCSR_ROOT -u RCSR_BASE -u RCSR_GATES -u RCSR_MACHINE_DIR -u RCSR_SLOT_SCRIPT \
@@ -33,7 +40,9 @@ git_q() { git -c user.name=t -c user.email=t@t.invalid "$@"; }
 # defaults
 want_top=$(git -C "$HERE" rev-parse --show-toplevel)
 check default-RCSR_ROOT "$(lib 'echo $RCSR_ROOT')" "$want_top"
-check default-BASE "$(lib 'echo $BASE')" "integration/gpu-hardening"
+check default-BASE-unset "$(lib 'echo "[${BASE-unset}]"')" "[unset]"
+check need_base-exit "$(lib 'need_base; echo reached' 2> /dev/null; echo $?)" "2"
+check need_base-names-key "$(lib 'need_base' 2>&1 | grep -c "key BASE missing in $DEFLOCAL/machine.md")" "1"
 check default-LOCK_HOLD_MAX "$(lib 'echo $LOCK_HOLD_MAX')" "600"
 check default-VERKSTED "$(lib 'echo $VERKSTED')" "$(cd "$HERE/../.." && pwd)"
 
@@ -77,21 +86,34 @@ check no-machine-md-names "$(grep -c "key GATES missing in $T/none/machine.md" <
 d=$(mach empty "- GATES:
 $(grep -v '^- GATES:' <<< "$all_keys")")
 check empty-value-rc "$(lib 'echo reached' RCSR_LOCAL="$d" >/dev/null 2>&1; echo $?)" "2"
-# interactive shell: the source reports status 2 and the shell survives; a script still stops at the source line
-ilib() { env -u RCSR_GATES -u RCSR_MACHINE_DIR -u RCSR_SANITIZER "$@" bash --norc --noprofile -ic "source '$LIB'; r=\$?; echo alive; echo rc=\$r" 2> /dev/null; }
+# sourcing reads no key: nothing is set, nothing fails, with no machine.md
+check source-sets-no-machine-var "$(lib0 'echo "[${GATES-u}${G-u}${OC-u}${B-u}${L-u}${SANITIZER-u}${CUDA_ARCH-u}]"' RCSR_LOCAL="$T/none")" "[uuuuuuu]"
+check source-no-machine-rc "$(lib0 'echo reached' RCSR_LOCAL="$T/none" 2>&1)" "reached"
+# need_machine reads only the keys it is given; try_machine never prints or exits
+check need_machine-one-key "$(lib0 'need_machine CUDA_ARCH; echo "$CUDA_ARCH ${GATES-u}"' RCSR_LOCAL="$(mach one '- CUDA_ARCH: sm_one
+')")" "sm_one u"
+check need_machine-first-missing "$(lib0 'need_machine SANITIZER GATES; echo reached' RCSR_LOCAL="$(mach two '- CUDA_ARCH: sm_one
+')" 2>&1 | grep -c 'key SANITIZER missing')" "1"
+check need_machine-unknown-key "$(lib0 'need_machine NOPE; echo reached' 2>&1 | tr '\n' ' ')" "need_machine: unknown key NOPE "
+check try_machine-missing "$(lib0 'try_machine GATES; echo "rc=$? ${GATES-u}"' RCSR_LOCAL="$T/none" 2>&1)" "rc=1 u"
+check try_machine-present "$(lib0 'try_machine GATES MACHINE_SCRIPTS; echo "rc=$? $GATES $G $OC"' RCSR_LOCAL="$DEFLOCAL" 2>&1)" "rc=0 /def/gates /def/gates /def/scripts"
+# interactive shell: need_machine reports status 2 and the shell survives; a script still stops at it
+ilib() { env -u RCSR_GATES -u RCSR_MACHINE_DIR -u RCSR_SANITIZER "$@" bash --norc --noprofile -ic "source '$LIB'; need_machine GATES MACHINE_SCRIPTS SANITIZER CUDA_ARCH; r=\$?; echo alive; echo rc=\$r" 2> /dev/null; }
 check interactive-missing "$(ilib RCSR_LOCAL="$T/none" | tr '\n' ' ')" "alive rc=2 "
 check interactive-ok "$(ilib RCSR_LOCAL="$DEFLOCAL" | tr '\n' ' ')" "alive rc=0 "
 d=$(mach iph "$(sed 's/^- SANITIZER: .*/- SANITIZER: <set me>/' <<< "$all_keys")")
 check interactive-placeholder "$(ilib RCSR_LOCAL="$d" | tr '\n' ' ')" "alive rc=2 "
-printf '#!/usr/bin/env bash\nsource "%s"\necho continued\n' "$LIB" > "$T/src.sh"
+printf '#!/usr/bin/env bash\nsource "%s"\nneed_machine GATES\necho continued\n' "$LIB" > "$T/src.sh"
 out=$(env -u RCSR_GATES RCSR_LOCAL="$T/none" bash "$T/src.sh" 2> /dev/null); rc=$?
-check script-stops-at-source "$rc:$out" "2:"
-out=$(env RCSR_LOCAL="$T/none" bash -c "source '$LIB'; echo continued" 2> /dev/null); rc=$?
-check bash-c-stops-at-source "$rc:$out" "2:"
-# --help of a tool with an unseeded machine.md: the source stops it first, exit 2
+check script-stops-at-need_machine "$rc:$out" "2:"
+out=$(env RCSR_LOCAL="$T/none" bash -c "source '$LIB'; need_machine GATES; echo continued" 2> /dev/null); rc=$?
+check bash-c-stops-at-need_machine "$rc:$out" "2:"
+# a tool with an unseeded machine.md prints its help; its first key read exits 2
 out=$(RCSR_LOCAL="$T/none" bash "$HERE/../resources.sh" -h 2>&1); rc=$?
-check tool-help-unseeded-rc "$rc" "2"
-check tool-help-unseeded-names "$(grep -c 'key GATES missing' <<< "$out")" "1"
+check tool-help-unseeded-rc "$rc" "0"
+out=$(env -u RCSR_MACHINE_DIR RCSR_LOCAL="$T/none" bash "$HERE/../resources.sh" 2>&1); rc=$?
+check tool-run-unseeded-rc "$rc" "2"
+check tool-run-unseeded-names "$(grep -c 'key MACHINE_SCRIPTS missing' <<< "$out")" "1"
 # an override replaces its key, the other keys still come from machine.md
 d=$(mach ov "- CUDA_ARCH: sm_fx
 ")
@@ -99,6 +121,17 @@ check override-all "$(lib 'echo "$GATES $OC $SANITIZER $CUDA_ARCH"' RCSR_LOCAL="
 check override-gates-only-rc "$(lib 'echo reached' RCSR_LOCAL="$d" RCSR_GATES=/g >/dev/null 2>&1; echo $?)" "2"
 # overrides
 check RCSR_BASE "$(lib 'echo $BASE' RCSR_BASE=b/x)" "b/x"
+check need_base-with-env "$(lib 'need_base; echo "ok $BASE"' RCSR_BASE=b/x)" "ok b/x"
+d=$(mach basekey "$all_keys- BASE: int/k
+- NOTES_DIR: /fx/notes
+- DATA_ROOT: /fx/data
+- MEM: /fx/mem.md
+")
+check key-BASE "$(lib 'need_base; echo $BASE' RCSR_LOCAL="$d")" "int/k"
+check RCSR_BASE-wins-over-key "$(lib 'echo $BASE' RCSR_LOCAL="$d" RCSR_BASE=b/x)" "b/x"
+check key-notes-data-mem "$(lib 'echo "$NOTES_DIR $DATA_ROOT $MEM"' RCSR_LOCAL="$d")" "/fx/notes /fx/data /fx/mem.md"
+check env-MEM-wins "$(lib 'echo $MEM' RCSR_LOCAL="$d" MEM=/e/m)" "/e/m"
+check no-keys-leave-vars-unset "$(lib 'echo "[${NOTES_DIR-u}${DATA_ROOT-u}${MEM-u}]"')" "[uuu]"
 check RCSR_GATES "$(lib 'echo "$GATES $G"' RCSR_GATES=/g/h)" "/g/h /g/h"
 check RCSR_MACHINE_DIR "$(lib 'echo "$OC $PAUSE $STREAMING $LOCKFILE $SLOTDIR $B $L"' RCSR_MACHINE_DIR=/m)" \
   "/m /m/PAUSE /m/STREAMING /m/full-suite.lock /m/build-slots /m/build-slot.sh /m/one-full-suite.sh"

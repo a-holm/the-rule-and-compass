@@ -3,8 +3,8 @@
 # Writes: nothing.
 # Defines the paths, the RCSR_* overrides and the helpers every script shares. GATES, MACHINE_SCRIPTS, SANITIZER
 # and CUDA_ARCH come from $VLOCAL/machine.md (RCSR_GATES, RCSR_MACHINE_DIR and RCSR_SANITIZER override the first
-# three); no tracked file holds a machine value. A script that sources this exits 2 when a key is missing; an interactive shell gets status 2 from the source and stays alive.
-# local-init.sh sets LIB_NO_MACHINE=1 before it sources this, because it creates machine.md. No function creates $GATES.
+# three); no tracked file holds a machine value. Sourcing reads none of these four: a script calls need_machine <KEY>... after its
+# -h handling and exits 2 naming the first missing key; an interactive shell gets status 2 and stays alive. No function creates $GATES.
 
 VERKSTED=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 RCSR_ROOT=${RCSR_ROOT:-$(git -C "$VERKSTED" rev-parse --show-toplevel)}
@@ -45,25 +45,67 @@ machine_key() {
   printf '%s\n' "$v"
 }
 WT=$ROOT/worktrees
-BASE=${RCSR_BASE:-integration/gpu-hardening}
-if [ -z "${LIB_NO_MACHINE:-}" ]; then
-  GATES=${RCSR_GATES:-}
-  [ -n "$GATES" ] || GATES=$(machine_key GATES) || { [[ $- == *i* ]] && return 2; exit 2; }
-  MACHINE_SCRIPTS=${RCSR_MACHINE_DIR:-}
-  [ -n "$MACHINE_SCRIPTS" ] || MACHINE_SCRIPTS=$(machine_key MACHINE_SCRIPTS) || { [[ $- == *i* ]] && return 2; exit 2; }
-  SANITIZER=${RCSR_SANITIZER:-}
-  [ -n "$SANITIZER" ] || SANITIZER=$(machine_key SANITIZER) || { [[ $- == *i* ]] && return 2; exit 2; }
-  CUDA_ARCH=$(machine_key CUDA_ARCH) || { [[ $- == *i* ]] && return 2; exit 2; }
-  G=$GATES
-  # /proc/*/fd links hold the physical path, so lock probes need $OC without symlinks.
-  OC=$(cd "$MACHINE_SCRIPTS" 2> /dev/null && pwd -P || echo "$MACHINE_SCRIPTS")
-  PAUSE=$OC/PAUSE
-  STREAMING=$OC/STREAMING
-  LOCKFILE=$OC/full-suite.lock
-  SLOTDIR=$OC/build-slots
-  B=${RCSR_SLOT_SCRIPT:-$OC/build-slot.sh}
-  L=${RCSR_LOCK_SCRIPT:-$OC/one-full-suite.sh}
-fi
+# BASE: RCSR_BASE, else the key BASE of machine.md; unset when neither exists. A tool that needs it calls need_base, which
+# exits 2 and names the key (an interactive source returns 2).
+BASE=${RCSR_BASE:-}
+[ -n "$BASE" ] || BASE=$(machine_key BASE 2> /dev/null) || true
+[ -n "$BASE" ] || unset BASE
+need_base() {
+  [ -n "${BASE:-}" ] && return 0
+  machine_key BASE > /dev/null
+  return 2
+}
+# NOTES_DIR, DATA_ROOT and MEM: an environment value wins, else the key of machine.md; left unset when neither exists.
+for k in NOTES_DIR DATA_ROOT MEM; do
+  [ -n "${!k:-}" ] || { v=$(machine_key "$k" 2> /dev/null) && printf -v "$k" '%s' "$v"; }
+done
+unset k v
+# _machine_one <KEY> <quiet>: sets the variables of one machine key; an RCSR_* override wins over machine.md.
+# Missing key: status 1 without a message when quiet is 1, else status 2 with the machine_key message.
+_machine_one() {
+  local k=$1 quiet=$2 v=
+  case $k in
+    GATES) v=${RCSR_GATES:-} ;;
+    MACHINE_SCRIPTS) v=${RCSR_MACHINE_DIR:-} ;;
+    SANITIZER) v=${RCSR_SANITIZER:-} ;;
+    CUDA_ARCH) ;;
+    *) echo "need_machine: unknown key $k" >&2; return 2 ;;
+  esac
+  if [ -z "$v" ]; then
+    if [ "$quiet" = 1 ]; then v=$(machine_key "$k" 2> /dev/null) || return 1; else v=$(machine_key "$k") || return 2; fi
+  fi
+  case $k in
+    GATES) GATES=$v; G=$v ;;
+    SANITIZER) SANITIZER=$v ;;
+    CUDA_ARCH) CUDA_ARCH=$v ;;
+    MACHINE_SCRIPTS)
+      MACHINE_SCRIPTS=$v
+      # /proc/*/fd links hold the physical path, so lock probes need $OC without symlinks.
+      OC=$(cd "$MACHINE_SCRIPTS" 2> /dev/null && pwd -P || echo "$MACHINE_SCRIPTS")
+      PAUSE=$OC/PAUSE
+      STREAMING=$OC/STREAMING
+      LOCKFILE=$OC/full-suite.lock
+      SLOTDIR=$OC/build-slots
+      B=${RCSR_SLOT_SCRIPT:-$OC/build-slot.sh}
+      L=${RCSR_LOCK_SCRIPT:-$OC/one-full-suite.sh}
+      ;;
+  esac
+}
+# need_machine <KEY>...: sets the variables of the keys GATES (and G), MACHINE_SCRIPTS (and OC PAUSE STREAMING LOCKFILE SLOTDIR B L),
+# SANITIZER and CUDA_ARCH. Status 2 naming the first missing key: `return` in an interactive shell, `exit` otherwise.
+need_machine() {
+  local k
+  for k in "$@"; do
+    _machine_one "$k" 0 || { [[ $- == *i* ]] && return 2; exit 2; }
+  done
+}
+# try_machine <KEY>...: like need_machine, but status 1 and no message when a key is missing.
+try_machine() {
+  local k
+  for k in "$@"; do
+    _machine_one "$k" 1 || return 1
+  done
+}
 LOCK_HOLD_MAX=600
 KILL_AFTER=${RCSR_KILL_AFTER:-30} # a positive number of seconds; anything else (0 disables the KILL) is 30
 case $KILL_AFTER in
@@ -80,6 +122,7 @@ tools_behind() {
 }
 
 need_gates() {
+  need_machine GATES
   if [ ! -d "$GATES" ]; then
     echo "gates dir $GATES missing; link it to the log directory or set RCSR_GATES" >&2
     exit 1

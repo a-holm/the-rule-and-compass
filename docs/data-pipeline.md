@@ -11,6 +11,7 @@ The crypto data pipeline is Rust. It uses `rcsr prep`, `rcsr panel`, `rcsr enric
   `verify` checks each zip against its vendor `.CHECKSUM` and writes the snapshot
   JSON. `universe` filters the listed USDT symbols to genuine crypto pairs from pinned
   file inputs and does no network access. Details: [README, "Acquiring the Binance Vision archive"](../README.md#acquiring-the-binance-vision-archive).
+* **Archive integrity.** The ZIP reader checks each entry's length and CRC-32 against the central directory, so `prep` refuses a damaged archive instead of importing changed values.
 * **Panels and membership.** `rcsr prep` owns raw decoding, resampling, causal
   joins, features and labels (#123/#125); `rcsr panel` owns point-in-time
   membership, costs and the lockbox (#145).

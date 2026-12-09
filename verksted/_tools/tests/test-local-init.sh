@@ -78,12 +78,12 @@ init > /dev/null
 keys=$(sed -n 's/^| `\([A-Z_]*\)` | .*/\1/p' "$HERE/../../_shared/local.md" | grep -vx TOOLS_WT | LC_ALL=C sort)
 have=$(sed -n 's/^- \([A-Z_]*\): <set me>$/\1/p' "$L/machine.md" | LC_ALL=C sort)
 check keys-in-template "$have" "$keys"
-check keys-count "$(wc -l <<< "$have")" "19"
-out=$(RCSR_LOCAL=$L bash -c "source '$HERE/../lib.sh'; echo reached" 2>&1); rc=$?
+check keys-count "$(wc -l <<< "$have")" "24"
+out=$(RCSR_LOCAL=$L bash -c "source '$HERE/../lib.sh'; need_machine GATES MACHINE_SCRIPTS SANITIZER CUDA_ARCH; echo reached" 2>&1); rc=$?
 check seed-rc "$rc" "2"
 check seed-names-first-key "$(grep -c 'key GATES missing' <<< "$out")" "1"
 sed -i 's/^- \(GATES\|MACHINE_SCRIPTS\|SANITIZER\|CUDA_ARCH\): <set me>$/- \1: x/' "$L/machine.md"
-check seeded-lib-rc "$(RCSR_LOCAL=$L bash -c "source '$HERE/../lib.sh'; echo \$CUDA_ARCH" 2>&1)" "x"
+check seeded-lib-rc "$(RCSR_LOCAL=$L bash -c "source '$HERE/../lib.sh'; need_machine GATES MACHINE_SCRIPTS SANITIZER CUDA_ARCH; echo \$CUDA_ARCH" 2>&1)" "x"
 
 if [ "$fails" -ne 0 ]; then
   echo "test-local-init: $fails failed"

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Usage: check.sh --stage <pipeline>/<stage> | check.sh <output-dir> '<check command>'
 # --stage reads the one fenced sh block under `## Check` of $V/<pipeline>/stages/<stage>/CONTEXT.md (a pipeline name alone
-# reads $V/<pipeline>/CONTEXT.md), sources lib.sh, exports every upper-case variable the block reads and runs it with `bash -u`.
+# reads $V/<pipeline>/CONTEXT.md), sources lib.sh, resolves the machine keys of the machine variables the block reads, exports every upper-case variable the block reads and runs it with `bash -u`.
 # A variable that is still unset after lib.sh (N, SLUG, W, V, PR, ...) is refused: exit 2, the name on stderr, and a `fail:` line in check.md.
 # A contract with no Check block, or with two, exits 2. Variables the block assigns itself, `${X:-...}` defaults and shell specials are not required.
 # Writes: <output-dir>/check.md (--stage: $V/<pipeline>/stages/<stage>/output/check.md); line 1 is `pass` or `fail: ...`.
 # Exit: the command's exit code; 2 usage, refusal or missing contract.
 set -u
+case "${1:-}" in
+  -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
+esac
 usage_exit() {
   echo "usage: check.sh --stage <pipeline>/<stage> | check.sh <output-dir> '<check command>'" >&2
   exit 2
@@ -47,6 +50,13 @@ if [ "${1:-}" = "--stage" ]; then
   cmd=$(awk '/^## / { c = ($0 == "## Check") } c && /^```sh$/ { b = 1; next } b && /^```$/ { exit } b { print }' "$contract")
   # shellcheck source=lib.sh
   . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 2
+  for name in $(printf '%s\n' "$cmd" | sed -E 's/\$\{[A-Z][A-Z0-9_]*:?[-=+?]//g' | grep -oE '\$\{?[A-Z][A-Z0-9_]*' | tr -d '${' | sort -u); do
+    case "$name" in
+      GATES | G) try_machine GATES ;;
+      SANITIZER | CUDA_ARCH) try_machine "$name" ;;
+      MACHINE_SCRIPTS | OC | PAUSE | STREAMING | LOCKFILE | SLOTDIR | B | L) try_machine MACHINE_SCRIPTS ;;
+    esac
+  done
   assigned=$(printf '%s\n' "$cmd" | grep -oE '(^|[^A-Za-z0-9_$])[A-Z][A-Z0-9_]*=|for [A-Z][A-Z0-9_]* in' | grep -oE '[A-Z][A-Z0-9_]*' | sort -u)
   needed=$(printf '%s\n' "$cmd" | sed -E 's/\$\{[A-Z][A-Z0-9_]*:?[-=+?]//g' | grep -oE '\$\{?[A-Z][A-Z0-9_]*' | tr -d '${' | sort -u)
   for name in V $needed; do

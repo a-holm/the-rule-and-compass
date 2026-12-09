@@ -734,6 +734,82 @@ fn engine_tail_kernels_match_cpu_and_are_batch_invariant() {
     );
 }
 
+
+/// #1549: `atr14` restarts after a gap from the trailing window, never from
+/// bars after the row. Two gaps per segment: one in the middle and one 20 rows
+/// before the end, so the restart window of the second ends 6 rows before the
+/// end and the 14-row mask covers the rest.
+#[test]
+fn tail_atr14_gap_restart_matches_cpu_in_the_middle_and_near_the_end() {
+    if !rcsr::gpu::probe().available() {
+        rcsr::backend::skip_without_device("skipping: no CUDA device");
+        return;
+    }
+    let (_scratch, dir) = tmp_dir("atr-gap");
+    let src = dir.join("in.rcsb").to_string_lossy().into_owned();
+    let cpu_out = dir.join("cpu.rcsb").to_string_lossy().into_owned();
+    let gpu_out = dir.join("gpu.rcsb").to_string_lossy().into_owned();
+    let _floor = Floor::zero();
+    let n = sanitizer::pick(20_000usize, 3_000);
+    let mut rows = Vec::new();
+    for (sym, mid) in [("AAA", n / 2), ("BBB", n / 3)] {
+        let mut part = bars(sym, n, 0, 3600, Some(mid));
+        for r in part.iter_mut().skip(n - 20) {
+            r.0 += 3 * 3600;
+        }
+        rows.extend(part);
+    }
+    write_store(&src, &rows, 4096);
+
+    let mut cpu_opts = opts(&src, &cpu_out, "atr14,natr14", GpuMode::Off);
+    cpu_opts.labels.clear();
+    let mut gpu_opts = opts(&src, &gpu_out, "atr14,natr14", GpuMode::On);
+    gpu_opts.labels.clear();
+    let cpu = enrich::build(&cpu_opts).unwrap();
+    let gpu = enrich::build(&gpu_opts).unwrap();
+    assert_eq!(gpu.gpu_columns, cpu.features.len(), "plans: {:?}", gpu.plans);
+    assert_eq!(gpu.cpu_columns, 0, "plans: {:?}", gpu.plans);
+
+    for name in ["atr14", "natr14"] {
+        let a = column(&cpu_out, name);
+        let b = column(&gpu_out, name);
+        assert_eq!(a.len(), b.len());
+        let mut max_diff = 0.0f64;
+        for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            assert_eq!(x.is_finite(), y.is_finite(), "{name} row {i}: NaN mask CPU {x:?} GPU {y:?}");
+            assert!(close_enough(*x, *y), "{name} row {i}: CPU {x:?} vs GPU {y:?}");
+            if x.is_finite() {
+                max_diff = max_diff.max((x - y).abs());
+            }
+        }
+        eprintln!("atr gap restart: {name} {} rows, {} finite, max abs diff {max_diff:e}", a.len(), a.iter().filter(|v| v.is_finite()).count());
+        for sym in 0..2 {
+            let base = sym * n;
+            let mid = if sym == 0 { n / 2 } else { n / 3 };
+            assert!(b[base + mid + 14 + 30].is_finite(), "{name}: no restart after the middle gap");
+            assert!(b[base + n - 6].is_finite(), "{name}: no restart 6 rows before the end");
+        }
+    }
+    // `atr14` is masked for the 14 rows from a gap row on; `natr14` is the
+    // python recurrence and restarts on the gap row, so it stays finite.
+    let atr_cpu = column(&cpu_out, "atr14");
+    let atr_gpu = column(&gpu_out, "atr14");
+    let natr_cpu = column(&cpu_out, "natr14");
+    let natr_gpu = column(&gpu_out, "natr14");
+    for sym in 0..2 {
+        let base = sym * n;
+        let mid = if sym == 0 { n / 2 } else { n / 3 };
+        for (what, from, to) in [("middle", mid, mid + 13), ("end", n - 20, n - 7)] {
+            for r in from..=to {
+                assert!(atr_cpu[base + r].is_nan(), "atr14 CPU row {r} of the {what} gap window is finite");
+                assert!(atr_gpu[base + r].is_nan(), "atr14 GPU row {r} of the {what} gap window is finite");
+                assert!(natr_cpu[base + r].is_finite(), "natr14 CPU row {r} of the {what} gap window is NaN");
+                assert!(natr_gpu[base + r].is_finite(), "natr14 GPU row {r} of the {what} gap window is NaN");
+            }
+        }
+    }
+}
+
 /// #298: the three compact-guarded shared names reach their exact kernels.
 #[test]
 fn compact_shared_names_are_registered_and_dispatched_at_16m() {

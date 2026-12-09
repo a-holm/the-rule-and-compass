@@ -8,6 +8,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib/machine.sh"
 V=$HERE/../..
 export RCSR_GATES=/nonexistent-gates
+export RCSR_BASE=integration/gpu-hardening
 LOCAL=$RCSR_LOCAL
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -73,6 +74,12 @@ for k in impl research verifier; do
   check "$k-fable-stdout-clean" "$(printf '%s\n' "$fb" | grep -c fable-52)" 0
   check "$k-fable-stderr-note" "$(grep -c '^Dispatch with subagent_type fable-52\.$' "$T/fable.err")" 1
 done
+# no GATES key: the brief still prints and says so on the G line
+mkdir -p "$T/nolocal"
+out=$(env -u RCSR_GATES RCSR_LOCAL="$T/nolocal" bash "$S" impl --issue 7 --slug demo-slug); rc=$?
+check no-gates-rc "$rc" 0
+check no-gates-line "$(printf '%s\n' "$out" | grep -c '^G=unset (key GATES missing in machine.md)$')" 1
+
 
 # the exact setup command is named by absolute path
 out=$(bash "$S" impl --issue 7 --slug demo-slug --epic 3)
@@ -135,8 +142,10 @@ g -C "$ROOT" update-ref -d refs/remotes/origin/integration/gpu-hardening
 err=$(bash "$S" impl --issue 7 --slug demo-slug 2>&1 >/dev/null); rc=$?
 check no-origin-rc "$rc" 1
 check no-origin-msg "$(printf '%s\n' "$err" | grep -c '^refused: .*origin/integration/gpu-hardening')" 1
+err=$(env -u RCSR_BASE bash "$S" impl --issue 7 --slug demo-slug 2>&1 >/dev/null); rc=$?
+check no-base-rc "$rc" 2
+check no-base-names-key "$(printf '%s\n' "$err" | grep -c 'key BASE missing in')" 1
 
-# no text sends an agent to the main checkout: the phrase is gone from tracked text
 phrase="from the repo"" root"
 hits=$(grep -rIn --exclude-dir=target --exclude-dir=tests "$phrase" "$V" "$V/../AGENTS.md" "$V/../docs/issue-workflow.md" | wc -l)
 check no-from-repo-root "$hits" 0

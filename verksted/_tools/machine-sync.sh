@@ -3,8 +3,8 @@
 # The canonical sources of the live machine scripts in $OC are verksted/_tools/machine/: one-full-suite.sh and
 # desktop-busy.sh as byte copies, build-slot.sh with clean indentation.
 # --check (default) compares each pair and prints, per file: `same`, `whitespace only` (diff -w is empty) or a unified diff.
-# --install copies the canonical files over the live ones. Run it only when no pilot or A/B round uses them;
-# it refuses while any process holds $LOCKFILE or a build slot.
+# --install replaces each live file through a temp file and a rename, so a running script keeps its old text.
+# Run it only when no pilot or A/B round uses them; it refuses while any process holds $LOCKFILE or a build slot.
 # Writes: --check nothing; --install the files in $OC.
 # Exit: 0 every pair same; 1 any difference or refused; 2 usage.
 set -uo pipefail
@@ -21,6 +21,7 @@ case "${1:-}" in
   *) usage >&2; exit 2 ;;
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
+need_machine MACHINE_SCRIPTS
 
 holders() {
   find /proc/[0-9]*/fd -maxdepth 1 \( -lname "$LOCKFILE" -o -lname "$SLOTDIR/slot*.lock" \) -printf '%h\n' 2>/dev/null |
@@ -36,7 +37,14 @@ if [ "$mode" = install ]; then
   mkdir -p "$OC"
   rc=0
   for f in $FILES; do
-    if cp -p "$CANON/$f" "$OC/$f"; then echo "installed $f"; else echo "failed $f" >&2; rc=1; fi
+    tmp=$OC/.$f.install.$$
+    if cp -p "$CANON/$f" "$tmp" && mv -f "$tmp" "$OC/$f"; then
+      echo "installed $f"
+    else
+      rm -f "$tmp"
+      echo "failed $f" >&2
+      rc=1
+    fi
   done
   exit $rc
 fi

@@ -44,6 +44,7 @@ for v in "$issue" "$epic" "$pr"; do
 done
 refuse() { echo "refused: $1" >&2; exit 1; }
 [ "$RCSR_ROOT" != "$ROOT" ] || refuse "run brief.sh from a worktree on the integration tip, not the main checkout (rule 61); main checkout: $ROOT"
+need_base || exit 2
 behind=$(tools_behind "$RCSR_ROOT") || refuse "origin/$BASE not found in $RCSR_ROOT; fetch first"
 [ "$behind" -eq 0 ] || refuse "this worktree is $behind commit(s) behind origin/$BASE in verksted/; merge origin/$BASE in $RCSR_ROOT (or use a current tools worktree) and rerun"
 [ -n "$issue" ] || refuse "--issue is required"
@@ -60,6 +61,7 @@ case "$kind" in
   verifier) template=brief-verifier.md; w=$WT/verifier-$pr; branch="none (the PR head)"
     [ -z "$slug" ] || branch=issue/$issue-$slug ;;
 esac
+try_machine GATES
 out=$(
   echo "You are not resumed automatically; block in your own turn until everything is done."
   echo
@@ -69,7 +71,7 @@ out=$(
   echo "W=$w"
   echo "BRANCH=$branch"
   echo "BASE=$BASE"
-  echo "G=$G"
+  echo "G=${G:-unset (key GATES missing in machine.md)}"
   echo "EPIC=${epic:-none given; read it from the issue metadata, else the default epic of rules-local.md}"
   echo "PR=${pr:-none yet}"
   echo "VERKSTED=$VERKSTED"

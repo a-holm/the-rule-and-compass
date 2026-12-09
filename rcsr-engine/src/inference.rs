@@ -439,12 +439,20 @@ pub fn block_bootstrap(
     }
 }
 
-/// One-sided p-value for `mean > 0`: the share of centred draws at least as
-/// large as the observed mean, `(1 + count) / (B + 1)`.
+/// One-sided p-value for `mean > 0`: the share of finite centred draws at least
+/// as large as the observed mean, `(1 + count) / (F + 1)` with `F` the finite
+/// draws. NaN when the observed mean is not finite or no draw is finite.
 pub fn bootstrap_p_mean_positive(x: &[f64], d: &Draws) -> f64 {
     let m0 = mean(x);
-    let count = d.means.iter().filter(|&&m| m - m0 >= m0).count();
-    null_p_count(count, d.means.len())
+    if !m0.is_finite() {
+        return f64::NAN;
+    }
+    let finite = d.means.iter().filter(|m| m.is_finite()).count();
+    if finite == 0 {
+        return f64::NAN;
+    }
+    let count = d.means.iter().filter(|&&m| m.is_finite() && m - m0 >= m0).count();
+    null_p_count(count, finite)
 }
 
 /// `(1 + count) / (B + 1)`.
@@ -452,10 +460,18 @@ pub fn null_p_count(count: usize, draws: usize) -> f64 {
     (1.0 + count as f64) / (draws as f64 + 1.0)
 }
 
-/// `(1 + #{null >= observed}) / (B + 1)`.
+/// `(1 + #{finite null >= observed}) / (F + 1)` with `F` the finite draws. NaN
+/// when `observed` is not finite or no draw is finite.
 pub fn null_p(observed: f64, null: &[f64]) -> f64 {
-    let count = null.iter().filter(|&&v| v >= observed).count();
-    null_p_count(count, null.len())
+    if !observed.is_finite() {
+        return f64::NAN;
+    }
+    let finite = null.iter().filter(|v| v.is_finite()).count();
+    if finite == 0 {
+        return f64::NAN;
+    }
+    let count = null.iter().filter(|&&v| v.is_finite() && v >= observed).count();
+    null_p_count(count, finite)
 }
 
 // ---------------------------------------------------------------------------

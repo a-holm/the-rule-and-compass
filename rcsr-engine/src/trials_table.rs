@@ -442,10 +442,9 @@ fn split_args(args: &[String]) -> Res<(TableArgs, Vec<String>)> {
             "--baseline-wf" => t.baseline_wf.extend(files(args, &mut i, a)?),
             "--locked-test" => {
                 let v = value(args, &mut i, a)?;
-                let parsed = v.split_once(',').and_then(|(s, e)| Some((crate::data::parse_time(s)?, crate::data::parse_time(e)?)));
-                match parsed {
-                    Some((s, e)) if s.is_finite() && e.is_finite() && e > s => t.locked.push((s, e)),
-                    _ => return usage(format!("--locked-test needs START,END with END after START, got '{}'", v)),
+                match crate::lockbox::Lockbox::parse(&v) {
+                    Ok(l) => t.locked.push((l.start as f64, l.end as f64)),
+                    Err(e) => return usage(format!("--locked-test: {}", e)),
                 }
             }
             _ => rest.push(args[i].clone()),

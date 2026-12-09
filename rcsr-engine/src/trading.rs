@@ -4765,6 +4765,47 @@ mod fixed_position_tests {
         let tercile = TradingSpec { position: PositionMap::TopTercile, ..TradingSpec::default() };
         assert_eq!(fixed_position(&g, &tercile), None);
     }
+
+    #[test]
+    fn fixed_position_json_is_null_where_the_tree_sits_on_the_threshold_on_a_region() {
+        let spec = TradingSpec::default();
+        assert_eq!(spec.threshold, 0.0);
+        let abs_of = |op: Op| node(Op::Abs, vec![node(op, vec![input(0)])]);
+        for tree in [abs_of(Op::Step), abs_of(Op::Floor)] {
+            assert_eq!(fixed_position_json(fixed_position(&tree, &spec)), "null");
+        }
+        let abs_x = node(Op::Abs, vec![input(0)]);
+        assert_eq!(fixed_position_json(fixed_position(&abs_x, &spec)), "\"long\"");
+    }
+
+    #[test]
+    fn fixed_position_json_is_null_for_a_degenerate_constant_operand() {
+        let spec = TradingSpec::default();
+        assert_eq!(spec.threshold, 0.0);
+        let atan2 = node(Op::Atan2, vec![crate::expr::constant(0.0), input(0)]);
+        let tree = node(Op::Abs, vec![atan2]);
+        assert_eq!(fixed_position_json(fixed_position(&tree, &spec)), "null");
+    }
+
+    #[test]
+    fn fixed_position_json_is_null_for_a_mod_with_a_constant_first_operand() {
+        let spec = TradingSpec::default();
+        assert_eq!(spec.threshold, 0.0);
+        let one = crate::expr::constant(1.0);
+        let mod_ = node(Op::Mod, vec![one.clone(), input(0)]);
+        let tree = node(Op::Abs, vec![node(Op::Sub, vec![mod_, one])]);
+        assert_eq!(fixed_position_json(fixed_position(&tree, &spec)), "null");
+    }
+
+    #[test]
+    fn fixed_position_json_is_flat_for_a_cancelled_difference_and_null_for_a_shared_input_touch() {
+        let spec = TradingSpec::default();
+        let x = || input(0);
+        let abs = |a: crate::expr::Node| node(Op::Abs, vec![a]);
+        let sub = |a: crate::expr::Node, b: crate::expr::Node| node(Op::Sub, vec![a, b]);
+        assert_eq!(fixed_position_json(fixed_position(&abs(sub(x(), x())), &spec)), "\"flat\"");
+        assert_eq!(fixed_position_json(fixed_position(&abs(sub(abs(x()), x())), &spec)), "null");
+    }
 }
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ cat > "$T/elan/lake" <<'STUB'
 echo "lake $*" >> "$FAKE_DIR/calls"
 case "$*" in
   "build --wfail")
+    if [ "$(basename "$PWD")" = float ]; then cat "${FAKE_FLOAT_OUT:-$FAKE_DIR/float-out-ok}"; exit "${FAKE_FLOAT_BUILD_RC:-0}"; fi
     mkdir -p .lake/build/bin
     cp "$FAKE_DIR/checker" .lake/build/bin/rcsr_model_check
     exit "${FAKE_BUILD_RC:-0}" ;;
@@ -45,6 +46,7 @@ case "$*" in
     exit "${FAKE_MATH_BUILD_RC:-0}" ;;
   "env lean --run Audit.lean")
     if [ "$(basename "$PWD")" = math ]; then cat "${FAKE_MATH_AUDIT:-$FAKE_DIR/math-audit-ok}"; exit "${FAKE_MATH_AUDIT_RC:-0}"; fi
+    if [ "$(basename "$PWD")" = float ]; then cat "${FAKE_FLOAT_AUDIT:-$FAKE_DIR/float-audit-ok}"; exit "${FAKE_FLOAT_AUDIT_RC:-0}"; fi
     cat "${FAKE_AUDIT:-$FAKE_DIR/audit-ok}"
     exit "${FAKE_AUDIT_RC:-0}" ;;
   "env leanchecker "*)
@@ -81,12 +83,18 @@ printf 'Rcsr.Math.m kernel\n' > "$T/math-audit-ok"
 printf 'Rcsr.Math.m kernel\nRcsr.Math.n kernel\n' > "$T/math-audit-extra"
 printf 'warning: RcsrMath/Basic.lean:7:22: unused variable `m`\n' > "$T/math-out-warn"
 printf '\xe2\x9c\x94 [10/12] Built Mathlib.Data.Nat.Basic (1.2s)\n' > "$T/math-out-source"
+printf 'Build completed successfully (5 jobs).\n' > "$T/float-out-ok"
+printf '\xe2\x9c\x94 [10/12] Built Mathlib.Data.Nat.Basic (1.2s)\nBuild completed successfully (5 jobs).\n' > "$T/float-out-source"
+printf 'Rcsr.FloatLaws.f kernel\n' > "$T/float-audit-ok"
+printf 'Rcsr.FloatLaws.f kernel\nRcsr.FloatLaws.g kernel\n' > "$T/float-audit-extra"
 cat > "$T/fp.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "formal-packages $*" >> "$FAKE_DIR/calls"
 [ "${FAKE_FP_RC:-0}" -eq 3 ] && { echo "formal-packages: no packages" >&2; exit 3; }
-mkdir -p "$FAKE_DIR/shared/pk/packages" "$1/formal/math/.lake"
-ln -sfn "$FAKE_DIR/shared/pk/packages" "$1/formal/math/.lake/packages"
+[ "${2:-math}" = float ] && [ "${FAKE_FP_FLOAT_RC:-0}" -eq 3 ] && { echo "formal-packages: no float packages" >&2; exit 3; }
+pk=pk; [ "${2:-math}" = float ] && pk=pk-float
+mkdir -p "$FAKE_DIR/shared/$pk/packages" "$1/formal/${2:-math}/.lake"
+ln -sfn "$FAKE_DIR/shared/$pk/packages" "$1/formal/${2:-math}/.lake/packages"
 STUB
 chmod +x "$T/fp.sh"
 
@@ -109,7 +117,7 @@ want_seed=$((16#${head:0:15}))
 
 # run <extra env assignments...>: formal.sh on the fixture; stdout in $T/out, stderr in $T/err
 run() {
-  rm -rf "$W/formal/core/.lake" "$W/formal/math/.lake" "$W/crate-x/target" "$T/shared"
+  rm -rf "$W/formal/core/.lake" "$W/formal/math/.lake" "$W/formal/float/.lake" "$W/crate-x/target" "$T/shared"
   : > "$T/calls"; : > "$T/replays"; : > "$T/vecbin-calls"; : > "$T/timeouts"; rm -f "$T"/gates/*
   env FAKE_DIR="$T" RCSR_MACHINE_DIR="$T/no-machine-dir" RCSR_GATES="$T/gates" RCSR_SLOT_SCRIPT="$T/slot.sh" RCSR_ELAN_BIN="$T/elan" RCSR_FORMAL_PACKAGES="$T/fp.sh" FAKE_TIMEOUT_LOG="$T/timeouts" \
     PATH="$T/bin:$PATH" "$@" bash "$FORMAL" "$W" t1 > "$T/out" 2> "$T/err"
@@ -131,7 +139,7 @@ has ok-slot-cargo "$T/calls" '^slot bash -c .*cargo build --release --bin rcsr-f
 
 check ok-replay-per-module "$(sort "$T/replays" | tr '\n' ' ')" "leanchecker RcsrCore.Alpha leanchecker RcsrCore.Prim "
 check ok-replay-calls "$(grep -c '^lake env leanchecker ' "$T/calls")" 2
-has ok-seed "$T/vecbin-calls" " --count 100000 --seed $want_seed\$"
+has ok-seed "$T/vecbin-calls" " --count 400000 --seed $want_seed\$"
 
 run RCSR_ELAN_BIN=; r=$?
 check no-key "$r" 3
@@ -270,6 +278,82 @@ run; r=$?
 check math-sat-refused "$r" 1
 has math-sat-refused-step "$T/out" '^source-rules: FAILED$'
 printf 'theorem m : True := trivial\n' > "$W/formal/math/RcsrMath/Basic.lean"
+
+mkdir -p "$W/formal/float/RcsrFloat"
+echo "$REL" > "$W/formal/float/lean-toolchain"
+printf 'name = "rcsr_float"\n' > "$W/formal/float/lakefile.toml"
+printf '{"packages": []}\n' > "$W/formal/float/lake-manifest.json"
+printf 'import RcsrFloat.Laws\n' > "$W/formal/float/RcsrFloat.lean"
+printf 'theorem f : True := trivial\n' > "$W/formal/float/RcsrFloat/Laws.lean"
+printf 'Rcsr.FloatLaws.f kernel\n' > "$W/formal/THEOREMS.float.txt"
+
+run; r=$?
+check float-ok "$r" 0
+has float-ok-summary "$T/out" "^formal: theorems=4 bv_decide=1 vectors=20 mismatches=0 lean=$REL mathlib=fc4f59e577fe\$"
+has float-ok-packages "$T/out" '^float-packages: ok$'
+has float-ok-build "$T/out" '^float-build: ok$'
+has float-ok-audit "$T/out" '^float-audit: ok$'
+has float-ok-inventory "$T/out" '^float-inventory: ok$'
+has float-ok-replay-step "$T/out" '^float-replay-RcsrFloat.Laws: ok$'
+check float-ok-no-failed "$(grep -c FAILED "$T/out")" 0
+check float-ok-packages-call "$(grep -c "^formal-packages $W float\$" "$T/calls")" 1
+check float-ok-math-packages-call "$(grep -c "^formal-packages $W\$" "$T/calls")" 1
+check float-ok-wfail-calls "$(grep -c '^lake build --wfail$' "$T/calls")" 2
+check float-ok-through-slot "$(grep -c '^slot bash -c .*lake build --wfail > ' "$T/calls")" 1
+check float-ok-slot-calls "$(grep -c '^slot ' "$T/calls")" 14
+check float-ok-replays "$(sort "$T/replays" | tr '\n' ' ')" "leanchecker RcsrCore.Alpha leanchecker RcsrCore.Prim leanchecker RcsrFloat.Laws leanchecker RcsrMath.Basic "
+check float-ok-lock-file "$(test -f "$T/shared/pk-float/build.lock" && echo yes)" yes
+check float-ok-audit-file "$(cat "$T/gates/t1-formal-theorems-float.txt")" "Rcsr.FloatLaws.f kernel"
+check float-ok-build-file "$(test -f "$T/gates/t1-formal-float-build.txt" && echo yes)" yes
+
+run FAKE_FP_FLOAT_RC=3; r=$?
+check float-no-packages "$r" 3
+has float-no-packages-step "$T/out" '^float-packages: FAILED \(rc=3'
+has float-no-packages-math-done "$T/out" '^math-inventory: ok$'
+check float-no-packages-no-build "$(grep -c '^lake build --wfail$' "$T/calls")" 1
+
+run FAKE_FLOAT_BUILD_RC=1; r=$?
+check float-build-fails "$r" 1
+has float-build-fails-step "$T/out" '^float-build: FAILED \(rc=1\)$'
+has float-build-fails-audit "$T/out" '^float-audit: ok$'
+
+run FAKE_FLOAT_OUT="$T/float-out-source"; r=$?
+check float-build-source "$r" 1
+has float-build-source-step "$T/out" '^float-build: FAILED \(rc=1\)$'
+has float-build-source-log "$log" 'float-build: a Mathlib module was built from source'
+
+run FAKE_FLOAT_AUDIT_RC=1; r=$?
+check float-audit-fails "$r" 1
+has float-audit-fails-step "$T/out" '^float-audit: FAILED \(rc=1\)$'
+
+run FAKE_FLOAT_AUDIT="$T/float-audit-extra"; r=$?
+check float-inventory-differs "$r" 1
+has float-inventory-differs-step "$T/out" '^float-inventory: FAILED$'
+has float-inventory-differs-build "$T/out" '^float-build: ok$'
+
+run FAKE_REPLAY_CRASH=RcsrFloat.Laws; r=$?
+check float-replay-crash "$r" 1
+has float-replay-crash-step "$T/out" '^float-replay-RcsrFloat.Laws: FAILED \(rc=139\)$'
+
+printf 'theorem g : True := trivial\n' > "$W/formal/float/RcsrFloat/Gamma.lean"
+run; r=$?
+check float-not-imported "$r" 1
+has float-not-imported-log "$log" 'Gamma.lean is not imported by RcsrFloat.lean'
+rm "$W/formal/float/RcsrFloat/Gamma.lean"
+
+printf 'theorem sat : True := by bv_decide\n' >> "$W/formal/float/RcsrFloat/Laws.lean"
+run; r=$?
+check float-sat-refused "$r" 1
+has float-sat-refused-step "$T/out" '^source-rules: FAILED$'
+printf 'theorem f : True := trivial\n' > "$W/formal/float/RcsrFloat/Laws.lean"
+
+echo leanprover/lean4:v1.0.0 > "$W/formal/float/lean-toolchain"
+run; r=$?
+check float-toolchain-differs "$r" 1
+has float-toolchain-differs-step "$T/out" '^toolchain: FAILED$'
+echo "$REL" > "$W/formal/float/lean-toolchain"
+
+rm -r "$W/formal/float" "$W/formal/THEOREMS.float.txt"
 
 rm -r "$W/formal/math" "$W/formal/THEOREMS.math.txt"
 run; r=$?

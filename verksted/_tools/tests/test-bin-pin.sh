@@ -102,6 +102,51 @@ mkdir -p "$T/default-ab-run"
 pin "$T/default-ab-run" "$T/d8"; rc=$?
 check default-ab-run "$rc" "1"
 
+# the record describes the pinned copy; a source that changes during the copy is refused
+real_sha=$(command -v sha256sum)
+real_cp=$(command -v cp)
+mkdir -p "$T/shim-hash" "$T/shim-cp"
+printf '#!/bin/sh\n"%s" "$@" || exit $?\n[ -e "$SHIM_MARK" ] || { : > "$SHIM_MARK"; printf "#!/bin/sh\\necho stub 2\\n" > "$SHIM_SRC"; }\n' "$real_sha" > "$T/shim-hash/sha256sum"
+printf '#!/bin/sh\n"%s" "$@" || exit $?\n[ -e "$SHIM_MARK" ] || { : > "$SHIM_MARK"; printf "#!/bin/sh\\necho stub 2\\n" > "$SHIM_SRC"; }\n' "$real_cp" > "$T/shim-cp/cp"
+chmod +x "$T/shim-hash/sha256sum" "$T/shim-cp/cp"
+for kind in hash cp; do
+  printf '#!/bin/sh\necho stub 1\n' > "$rel/rcsr"
+  SHIM_MARK=$T/mark-$kind SHIM_SRC=$rel/rcsr PATH="$T/shim-$kind:$PATH" bash "$PIN" "$wt" "$T/race-$kind" > "$T/out" 2>&1; rc=$?
+  check "race-$kind-rc" "$rc" "1"
+  check "race-$kind-msg" "$(grep -c 'changed during the copy' "$T/out")" "1"
+  check "race-$kind-shim-ran" "$([ -e "$T/mark-$kind" ] && echo yes || echo no)" "yes"
+  check "race-$kind-no-binary" "$([ -e "$T/race-$kind/rcsr" ] && echo yes || echo no)" "no"
+  check "race-$kind-no-sha" "$([ -e "$T/race-$kind/rcsr.sha256" ] && echo yes || echo no)" "no"
+  check "race-$kind-no-temp" "$(ls -A "$T/race-$kind" | wc -l | tr -d ' ')" "0"
+done
+
+# an identical re-pin keeps the record, also when the worktree has moved on
+printf '#!/bin/sh\necho stub 1\n' > "$rel/rcsr"
+pin "$wt" "$T/d9"; rc=$?
+check pin-sha-of-copy "$(cd "$T/d9" && sha256sum -c rcsr.sha256 > /dev/null 2>&1 && echo ok)" "ok"
+first=$(cat "$T/d9/rcsr.rev")
+before=$(cd "$T/d9" && sha256sum rcsr rcsr.sha256 rcsr.rev)
+pin "$wt" "$T/d9"; rc=$?
+check repin-same-rev-rc "$rc" "0"
+check repin-same-rev-files "$(cd "$T/d9" && sha256sum rcsr rcsr.sha256 rcsr.rev)" "$before"
+git_q -C "$wt" commit -q --allow-empty -m second
+second=$(git -C "$wt" rev-parse HEAD)
+check repin-rev-moved "$([ "$first" != "$second" ] && echo yes)" "yes"
+pin "$wt" "$T/d9"; rc=$?
+check repin-rev-kept-rc "$rc" "0"
+check repin-rev-kept-rev "$(cat "$T/d9/rcsr.rev")" "$first"
+check repin-rev-kept-msg "$(grep -c "already pinned at $first" "$T/out")" "1"
+check repin-rev-kept-files "$(cd "$T/d9" && sha256sum rcsr rcsr.sha256 rcsr.rev)" "$before"
+check repin-no-temp "$(ls -A "$T/d9" | wc -l | tr -d ' ')" "3"
+
+# a pin directory with the binary but without the record files is repaired by an identical pin
+mkdir -p "$T/d10"
+cp "$rel/rcsr" "$T/d10/rcsr"
+pin "$wt" "$T/d10"; rc=$?
+check repair-missing-record-rc "$rc" "0"
+check repair-missing-record-sha "$(cd "$T/d10" && sha256sum -c rcsr.sha256 > /dev/null 2>&1 && echo ok)" "ok"
+check repair-missing-record-rev "$(cat "$T/d10/rcsr.rev")" "$second"
+
 # usage
 pin; rc=$?
 check usage-rc "$rc" "2"

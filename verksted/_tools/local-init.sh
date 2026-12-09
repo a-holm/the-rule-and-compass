@@ -5,7 +5,6 @@
 # machine.md starts from the template with `<set me>` for every key; the tools exit 2 naming a key until it is set.
 # Writes: $VLOCAL (RCSR_LOCAL overrides it).
 set -uo pipefail
-LIB_NO_MACHINE=1
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 dataset=

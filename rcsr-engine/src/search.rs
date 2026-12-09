@@ -360,6 +360,9 @@ pub struct Config {
     pub fit_accept: FitAccept,
     /// Wall-clock budget in seconds; `None` means no limit.
     pub time_budget: Option<f64>,
+    /// #1019: the stop and the final-refit reserve on the process clock.
+    /// Execution setting: not saved, not hashed.
+    pub wall_budget: Option<crate::wall_budget::WallBudget>,
     /// #855: a chunk that stops on `time_budget` saves its search state and
     /// skips the end-of-run report. Execution setting: not saved, not hashed.
     pub interim_chunk: bool,
@@ -862,6 +865,7 @@ impl Default for Config {
             fit_thresholds: false,
             fit_accept: FitAccept::Always,
             time_budget: None,
+            wall_budget: None,
             interim_chunk: false,
             patience: 40,
             predictor_samples: None,
@@ -1296,7 +1300,7 @@ impl Ind {
             inf_rows: None,
             edit: None,
             cases: None,
-            // #1082: stored only under --same-book-guard.
+            // #1082: stored under a book fitness.
             book: ind.book.filter(|_| ind.error.is_finite()),
         }
     }
@@ -6202,6 +6206,9 @@ struct RefitReport {
     refits: usize,
     /// Wall seconds in the exact refit windows.
     refit_s: f64,
+    /// #1438: refit worker busy seconds, least and most loaded, summed over refit calls.
+    refit_busy_min_s: f64,
+    refit_busy_max_s: f64,
     /// Wall seconds in full-data scoring of the unique trees.
     rescore_s: f64,
     /// #848: every candidate had a fixed position, so the front keeps them.
@@ -6288,7 +6295,7 @@ fn refit_band_selection(pre: &[f64], costs: &[f64], band: f64) -> Vec<usize> {
 /// #169: exact CPU f64 refit of `trees` on all training rows, a warm start from
 /// the carried constants. Trees are independent, so the work is split across
 /// workers; the result order is unchanged.
-fn refit_exact(trees: &mut [Node], train: &EvalSample, cfg: &Config, counts: Option<&FitAcceptCounts>) {
+fn refit_exact(trees: &mut [Node], train: &EvalSample, cfg: &Config, counts: Option<&FitAcceptCounts>) -> RefitBusy {
     let fit_one = |t: &mut Node| {
         let (x, y, w) = (&train.sample.x, &train.sample.y, &train.sample.w);
         let (iters, metric) = (cfg.fit_iters, cfg.metric);
@@ -6309,24 +6316,47 @@ fn refit_exact(trees: &mut [Node], train: &EvalSample, cfg: &Config, counts: Opt
     let workers = cfg.threads.max(1).min(trees.len().max(1)); // #463
     let blocks = expr::current_blocks();
     if workers > 1 && trees.len() > 1 {
-        let per = trees.len().div_ceil(workers);
-        std::thread::scope(|scope| {
-            for chunk in trees.chunks_mut(per) {
-                let blocks = blocks.clone();
-                let fit_one = &fit_one;
-                scope.spawn(move || {
-                    expr::set_blocks(blocks);
-                    for t in chunk.iter_mut() {
-                        fit_one(t);
-                    }
-                });
-            }
+        // #1438: one tree per claim; each tree is refit in place at its own index.
+        let slots: Vec<std::sync::Mutex<&mut Node>> = trees.iter_mut().map(std::sync::Mutex::new).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let busy = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let blocks = blocks.clone();
+                    let (fit_one, slots, next) = (&fit_one, &slots, &next);
+                    scope.spawn(move || {
+                        expr::set_blocks(blocks);
+                        let start = std::time::Instant::now();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(slot) = slots.get(i) else { break };
+                            fit_one(&mut slot.lock().unwrap());
+                        }
+                        start.elapsed().as_secs_f64()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect::<Vec<f64>>()
         });
+        RefitBusy {
+            min_s: busy.iter().copied().fold(f64::INFINITY, f64::min),
+            max_s: busy.iter().copied().fold(0.0, f64::max),
+        }
     } else {
+        let start = std::time::Instant::now();
         for t in trees.iter_mut() {
             fit_one(t);
         }
+        let s = start.elapsed().as_secs_f64();
+        RefitBusy { min_s: s, max_s: s }
     }
+}
+
+/// #1438: busy seconds of the least and the most loaded refit worker.
+#[derive(Clone, Copy, Debug, Default)]
+struct RefitBusy {
+    min_s: f64,
+    max_s: f64,
 }
 
 /// #15/#25/#27: full-data error of one tree; a dimensionally rejected
@@ -6434,7 +6464,9 @@ fn full_data_archive_with(
         // #284: only the exact CPU refit window, not the whole archive rebuild.
         if refit_on {
             let start = std::time::Instant::now();
-            refit_exact(&mut unique, train, cfg, counts);
+            let busy = refit_exact(&mut unique, train, cfg, counts);
+            report.refit_busy_min_s = busy.min_s;
+            report.refit_busy_max_s = busy.max_s;
             report.refits = unique.len();
             report.refit_s = start.elapsed().as_secs_f64();
         }
@@ -6461,7 +6493,9 @@ fn full_data_archive_with(
     let (front, refits) = refit_to_fixpoint(archive.cap, scored, first, |batch: Vec<Node>| {
         let start = std::time::Instant::now();
         let mut batch = batch;
-        refit_exact(&mut batch, train, cfg, counts);
+        let busy = refit_exact(&mut batch, train, cfg, counts);
+        report.refit_busy_min_s += busy.min_s;
+        report.refit_busy_max_s += busy.max_s;
         report.refit_s += start.elapsed().as_secs_f64();
         let start = std::time::Instant::now();
         let rescored = score_all(batch);
@@ -6938,8 +6972,8 @@ fn fixed_position_filter(cfg: &Config, nvars: usize) -> bool {
     cfg.reject_fixed_position && nvars > 0 && cfg.fitness.book().is_some()
 }
 
-/// #848: whether `t` holds one position on every input in exact arithmetic
-/// under the book's threshold.
+/// #848: whether the output range of `t` fixes a position under the book's
+/// threshold.
 fn fixed_position_rejected(t: &Node, cfg: &Config) -> bool {
     cfg.fitness.book().is_some_and(|b| expr::fixed_position(t, b.threshold()).is_some())
 }
@@ -7559,13 +7593,17 @@ pub struct Outcome {
     pub candidates_evaluated: u64,
     /// #848: every candidate had a fixed position, so the front keeps them.
     pub fixed_position_fallback: bool,
-    /// #1117: the `--fit-accept fitness` decisions of this process, by path;
-    /// `None` under `always`.
+    /// #1117: the `--fit-accept fitness` decisions of the whole run, by path,
+    /// including the generations before a resume (#1450); `None` under `always`.
     pub fit_accept: Option<FitAcceptReport>,
-    /// #855: the run stopped on `time_budget` under `--interim-chunk`. The
+    /// #855: the run stopped on `time_budget` under `--interim-chunk`, or
+    /// #1019 reached the generation limit with too little wall budget left
+    /// for the final refit (`wall.final_deferred`). The
     /// search state is saved; `archive` is the search archive at the last
     /// generation, `test_errors` is empty and no end-of-run report ran.
     pub interim: bool,
+    /// #1019: what the process-clock budget did in this chunk.
+    pub wall: crate::wall_budget::WallReport,
     /// #1348: the `convergence` readings continue every generation of the run.
     /// False only for a resume from a checkpoint that predates the saved tracker.
     pub convergence_exact: bool,
@@ -7794,6 +7832,7 @@ fn snapshot(
     candidates_evaluated: u64,
     qd: Option<&QdArchive>, // #1166
     progress: &ProgressStats, // #1348
+    fit_accept: Option<FitAcceptReport>, // #1450
 ) -> Checkpoint {
     let (words, idx) = main_rng.state();
     Checkpoint {
@@ -7847,6 +7886,8 @@ fn snapshot(
         // rebuilt on resume, so its checkpoint keeps its bytes.
         qd: qd.filter(|_| cfg.qd_policy).map(QdArchive::state),
         progress: Some(progress.snapshot()), // #1348
+        fit_accept,
+        books_saved: cfg.same_book_guard || !cfg.fitness.is_metric(),
     }
 }
 
@@ -8450,6 +8491,7 @@ fn run_postfix_search(
     mut no_improve: usize,
     mut candidates: u64,
     saved_progress: Option<ProgressSnapshot>, // #1348
+    saved_fit_accept: Option<FitAcceptReport>, // #1450
     save_every: usize,
     mut on_checkpoint: Option<CheckpointFn<'_>>,
     backend_reason: Option<String>,
@@ -8457,6 +8499,9 @@ fn run_postfix_search(
     dispatcher: &mut crate::dispatch::Dispatcher,
 ) -> Result<Outcome, String> {
     let run_fit = FitAcceptCounts::default(); // #1117: the postfix loop does not fit; the final prune may
+    if let Some(saved) = &saved_fit_accept {
+        run_fit.restore(saved); // #1450
+    }
     // #848: fixed-position candidates the admission filter skipped; the front falls back to them when it would be empty.
     let mut fixed_shadow = Archive::new(archive.cap);
     let pop = cfg.pop;
@@ -8495,6 +8540,12 @@ fn run_postfix_search(
         "generations"
     };
 
+    let gens_at_entry = gens_done;
+    let mut wall = crate::wall_budget::WallReport {
+        exceeded_in_prep: cfg.wall_budget.map_or(false, |w| w.exceeded_in_prep()),
+        ..Default::default()
+    };
+    let mut last_ckpt_s = 0.0f64;
     for gen in gens_done..cfg.generations {
         // A checkpoint saved after an early stop stays stopped even when the
         // generation budget is raised, exactly like the owned-tree loop.
@@ -8502,6 +8553,7 @@ fn run_postfix_search(
             break;
         }
         gens_done = gen + 1;
+        let gen_wall_mark = std::time::Instant::now();
         // #211: development-log clock and counters. `None` without --dev-log, so
         // this loop is the one it always was.
         let mut dev_mark = cfg.dev_log.is_some().then(std::time::Instant::now);
@@ -8627,9 +8679,19 @@ fn run_postfix_search(
         // #256: a time-budget stop is not convergence and not terminal. The
         // generation completes (progress event, bookkeeping, checkpoint) and
         // the loop ends after it.
-        let budget_hit = cfg
-            .time_budget
-            .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
+        // #1019: the process-clock budget stops the loop the same way.
+        let wall_hit = cfg.wall_budget.map_or(false, |w| {
+            w.stops_at(
+                gen_wall_mark.elapsed().as_secs_f64(),
+                last_ckpt_s,
+                gen + 1 == cfg.generations,
+                cfg.interim_chunk && on_checkpoint.is_some(),
+            )
+        });
+        let budget_hit = wall_hit
+            || cfg
+                .time_budget
+                .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
 
         let convergence = progress_stats.observe(gens_done, gen_best, &archive);
         if let Some(report) = &cfg.progress {
@@ -8786,17 +8848,23 @@ fn run_postfix_search(
                 candidates,
                 None, // #1166: the flat path refuses a QD archive
                 &progress_stats, // #1348
+                fit_accept_report(cfg, &run_fit), // #1450
             );
             emit(&mut on_checkpoint, &cp);
-            io_stage_total += io_mark.elapsed().as_secs_f64();
+            last_ckpt_s = io_mark.elapsed().as_secs_f64();
+            io_stage_total += last_ckpt_s;
         }
 
         pool = next;
         if converged_early {
             break;
         }
-        if budget_hit {
+        let defers_at_limit = cfg.wall_budget.map_or(false, |w| {
+            w.defers_at_limit(gen + 1 == cfg.generations, cfg.interim_chunk && on_checkpoint.is_some())
+        });
+        if budget_hit && !defers_at_limit {
             stop_reason = "time_budget"; // #211
+            wall.process_clock_stop = wall_hit;
             break;
         }
     }
@@ -8819,7 +8887,17 @@ fn run_postfix_search(
     // #256: the exit checkpoint is emitted after the exact f64 rebuild so it
     // carries the archive the run reports.
     // #855: an interim chunk saves the search state and skips the report.
-    let interim = cfg.interim_chunk && stop_reason == "time_budget" && on_checkpoint.is_some();
+    // #1019: a chunk that reaches the generation limit with too little wall
+    // budget left for the final refit also ends as an interim chunk. A process
+    // that ran no generation always finalizes, so a resume at the limit ends.
+    wall.final_deferred = cfg.interim_chunk
+        && on_checkpoint.is_some()
+        && stop_reason == "generations"
+        && gens_done > gens_at_entry
+        && cfg.wall_budget.map_or(false, |w| w.defers_final());
+    let interim = cfg.interim_chunk
+        && (stop_reason == "time_budget" || wall.final_deferred)
+        && on_checkpoint.is_some();
     let mut io_final_s = 0.0f64;
     let io_mark = std::time::Instant::now();
     let pending_cp: Option<Checkpoint> = if on_checkpoint.is_some() {
@@ -8867,6 +8945,7 @@ fn run_postfix_search(
             candidates,
             None, // #1166
             &progress_stats, // #1348
+            fit_accept_report(cfg, &run_fit), // #1450
         );
         Some(cp)
     } else {
@@ -8981,6 +9060,7 @@ fn run_postfix_search(
         candidates_evaluated: candidates,
         fixed_position_fallback,
         interim,
+        wall,
         fit_accept: fit_accept_report(cfg, &run_fit),
         books: None, // #1082: the flat path carries no book signature
     })
@@ -9424,6 +9504,8 @@ fn run_search(
     let mut candidates: u64;
     let mut saved_qd: Option<qd::QdState> = None; // #1166
     let mut saved_progress: Option<ProgressSnapshot> = None; // #1348
+    let mut saved_fit_accept: Option<FitAcceptReport> = None; // #1450
+    let mut saved_books = false; // #1450
     // #85: did any generation fit on a screening subset? Only then may the
     // final archive be refit; a request at least as large as the sample, or
     // `--no-fit`, stays an exact no-op.
@@ -9477,9 +9559,13 @@ fn run_search(
             main_rng,
             qd: qd_state,
             progress: cp_progress,
+            fit_accept: cp_fit_accept,
+            books_saved: cp_books_saved,
             ..
         } = cp;
         saved_progress = cp_progress; // #1348
+        saved_fit_accept = cp_fit_accept; // #1450
+        saved_books = cp_books_saved; // #1450
         // #1166: under the policy the archive chose this trajectory's parents;
         // an empty one would continue a different search.
         if cfg.qd_policy {
@@ -9617,7 +9703,11 @@ fn run_search(
         // #27/#133: re-scoring shares the SoA view built once above.
         for pop in islands.iter_mut() {
             for ind in pop.iter_mut() {
+                let (error, book) = (ind.error.to_bits(), ind.book);
                 ind.reeval(&train_data, cfg); // #25
+                if saved_books && ind.error.to_bits() == error {
+                    ind.book = book; // #1450: the reading of the run, not of this re-scoring
+                }
             }
         }
     }
@@ -9691,6 +9781,12 @@ fn run_search(
         }
     }
 
+    // #1450: a resume continues the saved totals. They already hold the seed
+    // fits, which this process just repeated.
+    if let Some(saved) = &saved_fit_accept {
+        run_fit.restore(saved);
+    }
+
     // #26: score generation 0 (and any seed population copies) in one batch
     // before the first selection step reads an error.
     #[cfg(feature = "cuda")]
@@ -9724,6 +9820,7 @@ fn run_search(
                         no_improve,
                         candidates,
                         saved_progress.take(), // #1348
+                        saved_fit_accept.take(), // #1450
                         save_every,
                         on_checkpoint,
                         backend_reason,
@@ -9796,6 +9893,12 @@ fn run_search(
     } else {
         "generations"
     };
+    let gens_at_entry = gens_done;
+    let mut wall = crate::wall_budget::WallReport {
+        exceeded_in_prep: cfg.wall_budget.map_or(false, |w| w.exceeded_in_prep()),
+        ..Default::default()
+    };
+    let mut last_ckpt_s = 0.0f64;
 
     // #284: everything before the first generation is an exclusive host window:
     // evaluator construction, initial population, seeded solutions and the
@@ -9821,6 +9924,7 @@ fn run_search(
         let mut dev_rec: Option<crate::devlog::GenRecord> = None; // #1022: reported after the restart step
         for gen in gens_done..cfg.generations {
             gens_done = gen + 1;
+            let gen_wall_mark = std::time::Instant::now();
 
             // #211: development-log scaffolding. With no log attached `dev_mark`
             // is `None`, the counter block is `None`, and every `dev_lap` below
@@ -10285,9 +10389,19 @@ fn run_search(
             // #256: a time-budget stop is not convergence and not terminal.
             // The generation finishes (progress event, bookkeeping, migration,
             // checkpoint) and the loop ends after it.
-            let budget_hit = cfg
-                .time_budget
-                .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
+            // #1019: the process-clock budget stops the loop the same way.
+            let wall_hit = cfg.wall_budget.map_or(false, |w| {
+                w.stops_at(
+                    gen_wall_mark.elapsed().as_secs_f64(),
+                    last_ckpt_s,
+                    gen + 1 == cfg.generations,
+                    cfg.interim_chunk && on_checkpoint.is_some(),
+                )
+            });
+            let budget_hit = wall_hit
+                || cfg
+                    .time_budget
+                    .map_or(false, |budget| t0.elapsed().as_secs_f64() >= budget);
 
             // #18: convergence is a pure reading of the archive; O(front size).
             let convergence = progress_stats.observe(gens_done, gen_best, &archive);
@@ -10464,13 +10578,19 @@ fn run_search(
                     candidates,
                     qd_archive.as_ref(), // #1166
                     &progress_stats, // #1348
+                    fit_accept_report(cfg, &run_fit), // #1450
                 );
                 emit(&mut on_checkpoint, &cp);
-                io_stage_total += io_mark.elapsed().as_secs_f64();
+                last_ckpt_s = io_mark.elapsed().as_secs_f64();
+                io_stage_total += last_ckpt_s;
             }
 
-            if budget_hit {
+            let defers_at_limit = cfg.wall_budget.map_or(false, |w| {
+                w.defers_at_limit(gen + 1 == cfg.generations, cfg.interim_chunk && on_checkpoint.is_some())
+            });
+            if budget_hit && !defers_at_limit {
                 stop_reason = "time_budget"; // #211
+                wall.process_clock_stop = wall_hit;
                 break;
             }
         }
@@ -10498,7 +10618,17 @@ fn run_search(
     }
 
     // #855: an interim chunk saves the search state and skips the report.
-    let interim = cfg.interim_chunk && stop_reason == "time_budget" && on_checkpoint.is_some();
+    // #1019: a chunk that reaches the generation limit with too little wall
+    // budget left for the final refit also ends as an interim chunk. A process
+    // that ran no generation always finalizes, so a resume at the limit ends.
+    wall.final_deferred = cfg.interim_chunk
+        && on_checkpoint.is_some()
+        && stop_reason == "generations"
+        && gens_done > gens_at_entry
+        && cfg.wall_budget.map_or(false, |w| w.defers_final());
+    let interim = cfg.interim_chunk
+        && (stop_reason == "time_budget" || wall.final_deferred)
+        && on_checkpoint.is_some();
 
     // Capture the exit state before the final full-data archive rebuild: the
     // saved search archive is the one at the last completed generation. It is
@@ -10528,6 +10658,7 @@ fn run_search(
             candidates,
             qd_archive.as_ref(), // #1166
             &progress_stats, // #1348
+            fit_accept_report(cfg, &run_fit), // #1450
         );
         Some(cp)
     } else {
@@ -10662,6 +10793,7 @@ fn run_search(
     let refit_tail_s = refit_report.refit_s;
     run_ledger.record_stage(crate::gpu_stats::Stage::Fit, refit_tail_s);
     run_ledger.record_refit(gpu_fit_refits as u64, refit_tail_s);
+    run_ledger.record_refit_busy(refit_report.refit_busy_min_s, refit_report.refit_busy_max_s);
     let end_s = t0.elapsed().as_secs_f64();
     let tail_total = (end_s - pre_tail_elapsed).max(0.0);
     run_ledger.record_stage(crate::gpu_stats::Stage::Io, io_final_s);
@@ -10753,6 +10885,7 @@ fn run_search(
         candidates_evaluated: candidates,
         fixed_position_fallback,
         interim,
+        wall,
         convergence_exact,
         fit_accept: fit_accept_report(cfg, &run_fit),
         books: book_counts(&islands, cfg), // #1082
@@ -13013,6 +13146,48 @@ mod tests {
         assert!(fixed_position_rejected_before_fit(&constant(0.3), &cfg));
         let no_fit = Config { fit_iters: 0, ..cfg };
         assert!(fixed_position_rejected_before_fit(&shifted, &no_fit));
+    }
+
+    #[test]
+    fn the_filter_keeps_trees_that_sit_on_the_threshold_on_a_region() {
+        let s = sample();
+        let cfg = Config { fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        let no_fit = Config { fit_iters: 0, fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        let abs_of = |op: Op| node(Op::Abs, vec![node(op, vec![input(0)])]);
+        for tree in [abs_of(Op::Step), abs_of(Op::Floor)] {
+            assert!(!fixed_position_rejected_before_fit(&tree, &cfg));
+            assert!(!fixed_position_rejected_before_fit(&tree, &no_fit));
+            assert!(!fixed_position_archived(&tree, &cfg));
+        }
+        let abs_x = node(Op::Abs, vec![input(0)]);
+        assert!(fixed_position_rejected_before_fit(&abs_x, &cfg));
+        assert!(fixed_position_archived(&abs_x, &cfg));
+    }
+
+    #[test]
+    fn fixed_position_filter_judges_cancellation_trees() {
+        let s = sample();
+        let with_fit = Config { fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        let no_fit = Config { fit_iters: 0, fitness: Fitness::LongPnl(pnl_book(&s)), threads: 1, ..Config::default() };
+        assert!(with_fit.fit_iters > 0);
+        let x = || input(0);
+        let un = |op: Op, a: Node| node(op, vec![a]);
+        let bin = |op: Op, a: Node, b: Node| node(op, vec![a, b]);
+        let rejected = [bin(Op::Sub, x(), x()), un(Op::Abs, bin(Op::Sub, x(), x()))];
+        let kept = [
+            un(Op::Abs, bin(Op::Sub, un(Op::Abs, x()), x())),
+            un(Op::Square, bin(Op::Add, un(Op::Abs, x()), x())),
+        ];
+        for cfg in [&with_fit, &no_fit] {
+            for tree in &rejected {
+                assert!(fixed_position_rejected_before_fit(tree, cfg), "fit_iters {}", cfg.fit_iters);
+                assert!(fixed_position_archived(tree, cfg));
+            }
+            for tree in &kept {
+                assert!(!fixed_position_rejected_before_fit(tree, cfg), "fit_iters {}", cfg.fit_iters);
+                assert!(!fixed_position_archived(tree, cfg));
+            }
+        }
     }
 
     /// #848: the filter is a saved search setting and off by default.
@@ -15815,6 +15990,29 @@ mod tests {
         assert_eq!(report.path("survivor"), Some((0, 1)));
         assert_eq!(report.path("finalist"), Some((0, 1)));
         assert_eq!(report.totals(), (0, 3), "the always arm counts nothing");
+    }
+
+    /// #1438: trees go to workers one at a time and land at their own index,
+    /// so trees, counters and order do not depend on the worker count.
+    #[test]
+    fn refit_exact_is_independent_of_the_worker_count() {
+        let s = threshold_panel();
+        let base = accept_config(&s, FitAccept::Fitness);
+        let view = EvalSample::new(&s, &base);
+        let run = |threads: usize| {
+            let mut cfg = accept_config(&s, FitAccept::Fitness);
+            cfg.threads = threads;
+            let counts = FitAcceptCounts::default();
+            let mut trees: Vec<Node> = (0..13).map(|i| start_tree(0.1 + 0.07 * i as f64)).collect();
+            let busy = refit_exact(&mut trees, &view, &cfg, Some(&counts));
+            assert!(busy.min_s <= busy.max_s);
+            let hashes: Vec<u64> = trees.iter().map(expr::structural_hash).collect();
+            let bits: Vec<String> = trees.iter().map(|t| format!("{t:?}")).collect();
+            (hashes, bits, counts.snapshot().totals())
+        };
+        let one = run(1);
+        assert_eq!(run(2), one);
+        assert_eq!(run(4), one);
     }
 
     /// #1117: one tiny CPU run on the threshold panel with a development log;

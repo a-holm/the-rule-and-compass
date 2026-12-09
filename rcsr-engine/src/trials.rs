@@ -142,7 +142,9 @@ counts the sibling horizon tables. Output rcsr-trials-table/1.\n\
                          with --wf or with an earlier sibling (by canonical path when the path resolves from the current\n\
                          directory, else as given) exit 2 naming the file (and the shared report and the other table)\n\
   --alpha <a>            family error rate of StepM and q of BH-FDR (default 0.05)\n\
-  --locked-test <S,E>    refuse a report with a period or test window in [S, E) (repeatable)\n\
+  --locked-test <S,E>    refuse a report with a period or test window in [S, E) (repeatable); S and E are epoch seconds or\n\
+                         `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible date or clock, another form, or an 8-digit compact\n\
+                         date such as 20300601 is refused (exit 2)\n\
   --occam <files...>     run.json of a --select-rule occam re-selection or of rcsr compose: bits, p_occam and\n\
                          bit_budget per row (report only), matched by the report's run sha256 (selection.run_sha256, else cpcv.run_sha256, else run_sha256) and\n\
                          archive rank (a --from-run report: the run finalist); a CPCV path row gets null\n\

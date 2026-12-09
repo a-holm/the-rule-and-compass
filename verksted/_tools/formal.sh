@@ -3,20 +3,22 @@
 # The formal step of the full gate on an integration tip: toolchain check, source rules, Lean build with warnings as
 # errors, trust audit and theorem inventory, kernel replay, golden vectors, bulk vectors from the release build.
 # When formal/math exists: shared Lake packages, Mathlib package build (no source build of Mathlib), audit, inventory, kernel replay.
+# When formal/float exists: its shared Lake packages, build with warnings as errors (no source build of Mathlib), audit, inventory, kernel replay.
 # Takes the build slot itself; inside a slot job it runs in the held slot.
 # Every Lean and cargo command runs through the build slot. No network. No skip mode: a missing toolchain is exit 3.
 # The Lean tools come from the directory of machine key ELAN_BIN (override: RCSR_ELAN_BIN).
 # Prints: one line per step `<step>: ok|FAILED`, then
 #   formal: theorems=<n> bv_decide=<n> vectors=<n> mismatches=<n> lean=<release> mathlib=<revision or none>
 #   tested: <sha>
-# Writes: $D/<tag>-formal.log (every step under a `=== <step> ===` header), $D/<tag>-formal-theorems.txt (the audit output), $D/<tag>-formal-theorems-math.txt and $D/<tag>-formal-math-build.txt (math package)
-# Exit: 0 every step passed; 1 a step failed; 2 usage; 3 the toolchain or its release is missing, or the math package has no shared Lake packages (formal-packages.sh exit 3).
+# Writes: $D/<tag>-formal.log (every step under a `=== <step> ===` header), $D/<tag>-formal-theorems.txt (the audit output), $D/<tag>-formal-theorems-math.txt and $D/<tag>-formal-math-build.txt (math package), $D/<tag>-formal-theorems-float.txt and $D/<tag>-formal-float-build.txt (float package)
+# Exit: 0 every step passed; 1 a step failed; 2 usage; 3 the toolchain or its release is missing, or the math or float package has no shared Lake packages (formal-packages.sh exit 3).
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
 [ $# -eq 2 ] || { usage >&2; exit 2; }
+need_machine GATES MACHINE_SCRIPTS
 W=$1
 T=$2
 C=$(crate_dir "$W") || { echo "formal: no single engine crate under $W" >&2; exit 2; }
@@ -27,6 +29,7 @@ CORE=$F/core
 log=$D/$T-formal.log
 : > "$log"
 
+jobs=$(machine_key BUILD_JOBS) || exit 2
 ELAN=${RCSR_ELAN_BIN:-}
 [ -n "$ELAN" ] || ELAN=$(machine_key ELAN_BIN) || { echo "formal: machine key ELAN_BIN is not set (the directory that holds lake and elan)" >&2; exit 3; }
 [ -x "$ELAN/lake" ] && [ -x "$ELAN/elan" ] || { echo "formal: no lake or elan in $ELAN (machine key ELAN_BIN)" >&2; exit 3; }
@@ -55,6 +58,7 @@ lean="cd '$CORE' && PATH='$ELAN':\$PATH"
 rc=0
 echo "=== toolchain ===" >> "$log"
 if [ -f "$F/math/lean-toolchain" ]; then cmp "$CORE/lean-toolchain" "$F/math/lean-toolchain" >> "$log" 2>&1 || rc=1; fi
+if [ -f "$F/float/lean-toolchain" ]; then cmp "$CORE/lean-toolchain" "$F/float/lean-toolchain" >> "$log" 2>&1 || rc=1; fi
 note toolchain "$rc"
 
 # 2. source rules
@@ -73,6 +77,12 @@ if [ -d "$F/math/RcsrMath" ]; then
     m=${f#"$F/math"/}; m=${m%.lean}; m=${m//\//.}
     grep -qx "import $m" "$F/math/RcsrMath.lean" || { echo "$f is not imported by RcsrMath.lean" >> "$log"; rc=1; }
   done < <(find "$F/math/RcsrMath" -name '*.lean' | LC_ALL=C sort)
+fi
+if [ -d "$F/float/RcsrFloat" ]; then
+  while IFS= read -r f; do
+    m=${f#"$F/float"/}; m=${m%.lean}; m=${m//\//.}
+    grep -qx "import $m" "$F/float/RcsrFloat.lean" || { echo "$f is not imported by RcsrFloat.lean" >> "$log"; rc=1; }
+  done < <(find "$F/float/RcsrFloat" -name '*.lean' | LC_ALL=C sort)
 fi
 note source-rules "$rc"
 
@@ -100,8 +110,8 @@ run golden "'$check' '$F'/vectors/golden/*.vec"
 vec=$(mktemp -d "$D/$T-formal-vec.XXXXXX")
 trap 'rm -rf "$vec"' EXIT
 seed=$((16#$(git -C "$W" rev-parse HEAD | cut -c1-15)))
-run bulk-build "cd '$C' && CARGO_BUILD_JOBS=2 timeout -k $KILL_AFTER 5400 cargo build --release --bin rcsr-formal-vectors"
-run bulk-write "'$C/target/release/rcsr-formal-vectors' --bulk '$vec' --count 100000 --seed $seed"
+run bulk-build "cd '$C' && CARGO_BUILD_JOBS=$jobs timeout -k $KILL_AFTER 5400 cargo build --release --bin rcsr-formal-vectors"
+run bulk-write "'$C/target/release/rcsr-formal-vectors' --bulk '$vec' --count 400000 --seed $seed"
 run bulk "'$check' '$vec'/*.vec"
 
 # 8. math package: shared packages, build without a source build of Mathlib, audit, inventory
@@ -135,7 +145,36 @@ if [ -f "$F/math/lakefile.toml" ]; then
   done < <(find "$F/math/RcsrMath" -name '*.lean' | LC_ALL=C sort)
 fi
 
-invs=("$inv"); [ "$mathlib" = none ] || invs+=("$minv")
+# 9. float package: shared packages, build with warnings as errors and without a source build of Mathlib, audit, inventory
+finv=
+if [ -f "$F/float/lakefile.toml" ]; then
+  echo "=== float-packages ===" >> "$log"
+  "${RCSR_FORMAL_PACKAGES:-$(dirname "${BASH_SOURCE[0]}")/formal-packages.sh}" "$W" float >> "$log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "float-packages: FAILED (rc=3; no shared Lake packages, see $log)"
+    tail -n 8 "$log" >&2
+    exit 3
+  fi
+  note float-packages "$rc"
+  FLT=$F/float
+  flock_f=$(dirname "$(readlink -f "$FLT/.lake/packages")")/build.lock
+  fb=$D/$T-formal-float-build.txt
+  flean="cd '$FLT' && PATH='$ELAN':\$PATH"
+  run float-build "$flean flock '$flock_f' timeout -k $KILL_AFTER 3000 lake build --wfail > '$fb' 2>&1; rc=\$?; cat '$fb'; [ \$rc -eq 0 ] || exit \$rc; if grep -q 'Built Mathlib\\.' '$fb'; then echo 'float-build: a Mathlib module was built from source'; exit 1; fi"
+  finv=$D/$T-formal-theorems-float.txt
+  run float-audit "$flean timeout -k $KILL_AFTER 1500 lake env lean --run Audit.lean > '$finv'"
+  rc=0
+  echo "=== float-inventory ===" >> "$log"
+  diff "$finv" "$F/THEOREMS.float.txt" >> "$log" 2>&1 || rc=1
+  note float-inventory "$rc"
+  while IFS= read -r f; do
+    m=${f#"$FLT"/}; m=${m%.lean}; m=${m//\//.}
+    run "float-replay-$m" "$flean timeout -k $KILL_AFTER 900 lake env leanchecker $m"
+  done < <(find "$FLT/RcsrFloat" -name '*.lean' | LC_ALL=C sort)
+fi
+
+invs=("$inv"); [ "$mathlib" = none ] || invs+=("$minv"); [ -z "$finv" ] || invs+=("$finv")
 theorems=$(cat "${invs[@]}" 2> /dev/null | grep -c .)
 sat=$(cat "${invs[@]}" 2> /dev/null | grep -c ' bv_decide$')
 vectors=$(grep -aE '^[a-z_0-9]+: [0-9]+ vectors, [0-9]+ mismatches$' "$log" | awk '{ n += $2 } END { print n + 0 }')

@@ -43,6 +43,8 @@ pub mod derivatives; // reserved, gated funding/OI/basis family
 pub mod devlog; // #211: optional development log
 #[cfg(test)]
 mod test_scratch; // #775: drop-removing temp dirs for the unit tests
+#[cfg(test)]
+mod op_coverage_tests; // #1458: operator-coverage matrix over every evaluator and analyser
 pub mod devreport; // #211: `rcsr dev-report`
 pub mod eval_soa;
 pub mod flat_bound;
@@ -120,6 +122,7 @@ pub mod gate_search; // #1182: gate search between two frozen branches (--gate-s
 pub mod trading; // #263: exact long/flat P&L, Sharpe and log-growth objective
 pub mod trading_gpu; // #304/#305: fused long-only P&L, exact threshold and shared mask
 pub mod units;
+pub mod wall_budget; // #1019: --wall-budget, a stop on the process clock
 pub mod walkforward;
 pub mod wf_protocol; // #264: economics, block inference and nulls for the walk-forward report
 pub mod trials; // #926: campaign trial accounting and paired run comparison

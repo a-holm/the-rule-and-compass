@@ -3,8 +3,10 @@ import RcsrCore.F64
 import RcsrCore.Fold
 import RcsrCore.FloatOrd
 import RcsrCore.TradingGpu.Band
+import RcsrCore.FlatBound.Classify
 import RcsrCore.ErrorOrder
 import RcsrCore.FlatBound.Planes
+import RcsrCore.FlatBound.Settle
 import RcsrCore.FlatBound.Rows
 import RcsrCore.FloatOrder
 import RcsrCore.FlatBound.Interval.Order
@@ -20,6 +22,7 @@ import RcsrCore.FlatBound.Interval.Libm
 import RcsrCore.FlatBound.Interval.Tree
 import RcsrCore.FlatBound.Interval.Congr
 import RcsrCore.FlatBound.Interval.Pure
+import RcsrCore.Trading.Book
 import RcsrCore.Pareto.Order
 import RcsrCore.Pareto.Insert
 import RcsrCore.Intervals

@@ -70,7 +70,7 @@ out=$(run 7 --claims "$T/claims-ok" --scope 'shared.txt' --scope 'src/*'); rc=$?
 check ok-rc "$rc" 0
 check ok-state "$(grep -c "^state: OPEN  base: main  mergeable: MERGEABLE  head: $head" <<<"$out")" 1
 check ok-found "$(grep -c '|found' <<<"$out")" 1
-check ok-merge "$(grep -c "^merge: gh pr merge 7 --squash" <<<"$out")" 1
+check ok-merge "$(grep -c "^merge: gh pr merge 7 --squash --delete-branch --match-head-commit $head --subject" <<<"$out")" 1
 check ok-stat "$(grep -c 'src/a.rs' <<<"$out")" 2
 out=$(run 7 --claims "$T/claims-nolog"); rc=$?
 check nolog-rc "$rc" 1

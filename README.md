@@ -516,7 +516,7 @@ atomically instead of streaming it. See
   (`start`, `progress`…, `solution`…, `done`) for long runs.
 * **Deterministic**: the same `--seed` gives the same answer, and the seed is
   echoed in the output.
-* **Bounded time**: `--time-budget <seconds>` guarantees the process returns. `--interim-chunk` skips the end-of-run report of a chunk that stops on it ([docs/checkpoint.md](docs/checkpoint.md#interim-chunks)). A chunked run totals its search seconds in `search.cumulative` of `run.json`; `elapsed_seconds` stays the last process ([cost of a chunked run](docs/checkpoint.md#cost-of-a-chunked-run)).
+* **Bounded time**: `--time-budget <seconds>` guarantees the process returns. `--interim-chunk` skips the end-of-run report of a chunk that stops on it ([docs/checkpoint.md](docs/checkpoint.md#interim-chunks)). `--wall-budget <seconds>` stops on the process clock, which includes the table load and the preparation, and `--final-reserve <seconds>` defers the final refit of a chunk that reaches the generation limit with too little wall budget left ([docs/checkpoint.md](docs/checkpoint.md#wall-budget)). A chunked run totals its search seconds in `search.cumulative` of `run.json`; `elapsed_seconds` stays the last process ([cost of a chunked run](docs/checkpoint.md#cost-of-a-chunked-run)).
 * **stdin**: `--data -` reads the table from standard input.
 * **Bounded memory**: `--max-memory 2GB` refuses an input whose estimated
   footprint would exceed the budget, with exit 3 and a fix, instead of being
@@ -737,7 +737,7 @@ rcsr --data <file|-> --target <col> [--vars a,b,..]
      [--patience N]
      [--gpu] [--gpu-memory size] [--dispatch auto|device] [--calibration anchors|probe|PATH] [--no-gpu|--cpu] [--qd] [--qd-cells N] [--qd-cell-cap N]
      [--qd-cvt] [--qd-policy] [--qd-uniform] [--qd-random] [--qd-descriptor moments|book]
-     [--time-budget seconds] [--interim-chunk] [--save file] [--save-every N] [--resume file]
+     [--time-budget seconds] [--wall-budget seconds] [--final-reserve seconds] [--interim-chunk] [--save file] [--save-every N] [--resume file]
      [--allow-backend-change] [--allow-build-change] [--run-manifest file] [--json-out file]
      [--select-rule validation_objective|robust|occam] [--select-blocks K|intervals] [--select-se Z] [--select-block-len L] [--select-delta D] [--select-min-entries E] [--select-require-edge]
      [--reselect checkpoint] [--reselect-run run.json]
@@ -938,7 +938,7 @@ run:
 | `--smooth-centred k` | the old **centred** window; reads future bars, is opt-in, and is reported as look-ahead |
 | `--allow-interpolate` | permit `--fill interpolate` on time-ordered data (it reads the next bar; otherwise refused) |
 | `--allow-lockbox` | permit rows in the legacy 2026H2 box (undeclared data, protocol default, `--lockbox none`; declared final test only). A declared lock (`--lockbox`, the store sidecar) replaces that box and is never opened by this flag; builders (`prep`, `panel base/build/append`) use `--allow-lockbox` to accept rows inside their declared lock |
-| `--lockbox START,END` | declared locked test (UTC, half-open). Overrides the range declared with the data (`rcsr panel build --locked-test`). Train, validation and test rows inside it are refused (exit 3). The run.json `lockbox` object reports rows, date range, read count, `declared`, `source` (`store` or `flag`), `rows_in_scope` and `evaluated` |
+| `--lockbox START,END` | declared locked test (UTC, half-open). START and END are epoch seconds or `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible date or clock, another form, or an 8-digit compact date such as 20300601 is refused (exit 2). Overrides the range declared with the data (`rcsr panel build --locked-test`). Train, validation and test rows inside it are refused (exit 3). The run.json `lockbox` object reports rows, date range, read count, `declared`, `source` (`store` or `flag`), `rows_in_scope` and `evaluated` |
 | `--lockbox-embargo SECONDS` | widen the lookback embargo after the end of every locked range (default: `lockbox_embargo` declared with the data, else 10972800). Rows in `[start - purge, end + embargo)` are refused; a smaller value or one above 1099511627776 is refused (exit 2). The `lockbox` object reports `embargo_seconds` and `embargo_source` (`store`, `flag` or `protocol_default`) |
 | `--retired retired.json` | retirement record from `rcsr protocol retire`: its range had its one sealed read and no longer guards next to a `--lockbox` range on undeclared data. The ledger it names is re-hashed (a mismatch exits 3); a `--lockbox` range or data declaration that overlaps the retired range exits 2. The `lockbox` object gains `retired` (`range`, `ledger_sha256`, `read_event`) |
 | `--ledger file` | candidate ledger whose locked reads run.json counts |

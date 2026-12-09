@@ -58,16 +58,17 @@ pub fn child_reports_cuda(version_text: &str) -> bool {
     version_text.lines().any(|l| l.starts_with("cuda:"))
 }
 
-/// #1349: probe `program --version` once through `cell` and panic when it reports no CUDA build.
-/// `probes` counts the spawns.
+/// #1349: probe the command `start` returns with `--version` once through `cell` and panic when it
+/// reports no CUDA build. `name` labels the child in the message; `probes` counts the spawns.
 pub fn assert_child_has_cuda_once(
-    program: &str,
+    start: &dyn Fn() -> Command,
+    name: &str,
     cell: &std::sync::OnceLock<()>,
     probes: &std::sync::atomic::AtomicUsize,
 ) {
     cell.get_or_init(|| {
         probes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let out = without_injection(Command::new(program), std::env::vars_os())
+        let out = without_injection(start(), std::env::vars_os())
             .arg("--version")
             .env("RCSR_GPU", "0")
             .output()
@@ -75,7 +76,7 @@ pub fn assert_child_has_cuda_once(
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
             child_reports_cuda(&text),
-            "child rcsr built without cuda: {program} reports {text:?}; rebuild with --features cuda"
+            "child rcsr built without cuda: {name} reports {text:?}; rebuild with --features cuda"
         );
     });
 }
@@ -86,7 +87,7 @@ pub fn assert_child_has_cuda_once(
 fn assert_child_has_cuda(program: &str) {
     static CELL: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    assert_child_has_cuda_once(program, &CELL, &PROBES);
+    assert_child_has_cuda_once(&|| Command::new(program), program, &CELL, &PROBES);
 }
 
 fn child(program: &str) -> Command {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: test-verify-merged.sh
 # Hermetic test of verify-merged.sh: a fixture origin with a base and a PR branch, a fake gh, a stub rc-run.sh in a copy of the tools.
-# Cases: clean merge and the lint arguments of one rc-run job, a conflict before any job, --tip without a merge, --build, --goldens, --walk,
+# Cases: the VERIFY_MERGED_TIMEOUT key (passed to rc-run.sh, refused when missing or not whole seconds above 0, not needed by --done), clean merge and the lint arguments of one rc-run job, the merged.stamp (written without --tip, untouched by --tip, removed by a conflict), a conflict before any job, --tip without a merge, --build, --goldens, --walk,
 # reuse, --done and the worktree count, a path outside the worktrees folder, red and empty runs, exit codes passed through, usage.
 # Writes: a temp dir that it removes.
 set -uo pipefail
@@ -64,6 +64,15 @@ printf 'main change\n' > "$T/clone/shared.txt"
 git_q -C "$T/clone" commit -q -am "diverge"
 git_q -C "$T/clone" push -q origin main
 tipsha=$(git -C "$T/clone" rev-parse HEAD)
+git_q -C "$T/clone" checkout -q -b lake main
+mkdir -p "$T/clone/formal/core"
+printf '.lake/\n' > "$T/clone/formal/.gitignore"
+printf 'lake\n' > "$T/clone/formal/core/lakefile.toml"
+git_q -C "$T/clone" add -A
+git_q -C "$T/clone" commit -q -m lake
+git_q -C "$T/clone" push -q origin lake
+head_lake=$(git -C "$T/clone" rev-parse HEAD)
+git_q -C "$T/clone" checkout -q main
 
 mkdir -p "$T/bin" "$T/gates"
 cat > "$T/bin/gh" <<'GH'
@@ -74,13 +83,40 @@ chmod +x "$T/bin/gh"
 export FAKE_DIR=$T PATH="$T/bin:$PATH" RCSR_ROOT="$T/clone" RCSR_GATES="$T/gates" RCSR_BASE=main RCSR_CRATE=crate-x FAKE_PR_HEAD=$head
 export RCSR_LOCAL="$T/local"
 mkdir -p "$T/local"
-printf -- "%s" "$FAKE_LIB_KEYS" > "$T/local/machine.md"
+set_timeout() { printf -- "%s" "$FAKE_LIB_KEYS" > "$T/local/machine.md"; [ $# -eq 0 ] || printf -- "- VERIFY_MERGED_TIMEOUT: %s\n" "$1" >> "$T/local/machine.md"; }
+set_timeout 4321
 V=$T/tools/verify-merged.sh
 WTP=$T/clone/worktrees/verifier-7
 run() { bash "$V" "$@" 2>&1; }
 calls() { grep -c '^CALL$' "$T/rc-calls" 2> /dev/null || true; }
 : > "$T/rc-calls"
 n0=$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')
+
+# VERIFY_MERGED_TIMEOUT: a missing, empty, set-me or invalid key exits before the worktree and the job exist; --done needs no key
+for v in missing empty set-me; do
+  case "$v" in
+    missing) set_timeout ;;
+    empty) set_timeout "" ;;
+    set-me) set_timeout "<set me>" ;;
+  esac
+  out=$(run 7 --lints); rc=$?
+  check "timeout-$v-rc" "$rc" 2
+  check "timeout-$v-msg" "$(grep -c 'VERIFY_MERGED_TIMEOUT' <<<"$out")" 1
+  check "timeout-$v-no-job" "$(calls)" 0
+  check "timeout-$v-no-worktree" "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$n0"
+done
+for nv in nonnumeric:10m zero:0 zeros:00 negative:-5 fraction:1.5; do
+  v=${nv#*:}; nv=${nv%%:*}
+  set_timeout "$v"
+  out=$(run 7 --lints); rc=$?
+  check "timeout-$nv-rc" "$rc" 1
+  check "timeout-$nv-msg" "$(grep -c 'VERIFY_MERGED_TIMEOUT must be whole seconds' <<<"$out")" 1
+  check "timeout-$nv-no-job" "$(calls)" 0
+  check "timeout-$nv-no-worktree" "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$n0"
+done
+set_timeout
+run 7 --done > /dev/null; check timeout-done-rc "$?" 0
+set_timeout 4321
 
 # clean merge: one rc-run job with every lint argument, the worktree holds the merge without a commit
 out=$(run 7 --lints); rc=$?
@@ -92,6 +128,7 @@ check merge-every-lint-arg "$(grep -cF -- "cargo test --release --no-fail-fast $
 check merge-verksted-check "$(grep -c 'verksted/_tools/verksted-check && cargo test --release --no-fail-fast' "$T/rc-calls")" 1
 check merge-build-mode "$(sed -n '2p' "$T/rc-calls")" "build"
 check merge-id-tag "$(sed -n '4,5p' "$T/rc-calls" | tr '\n' ' ')" "verifier7 merged "
+check timeout-value "$(sed -n "6,7p" "$T/rc-calls" | tr "\n" " ")" "--timeout 4321 "
 check merge-worktree "$(sed -n '3p' "$T/rc-calls")" "$WTP"
 check merge-file-present "$(cat "$WTP/feat.txt" 2> /dev/null)" "feature"
 check merge-in-progress "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null && echo yes || echo no)" "yes"
@@ -100,6 +137,11 @@ check merge-count "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$((n
 check merge-log-line "$(grep -c "^log: $T/gates/verifier7-merged.log$" <<<"$out")" 1
 check merge-summary-block "$(grep -c '^verdict: ok$' <<<"$out")" 1
 check merge-no-goldens-arg "$(grep -c -- '--test pinned' "$T/rc-calls")" 0
+stamp=$T/local/verifier/7/merged.stamp
+check stamp_written_base "$(sed -n "s/^base=//p" "$stamp")" "$(git -C "$T/clone" rev-parse origin/main)"
+check stamp_written_head "$(sed -n "s/^head=//p" "$stamp")" "$head"
+check stamp_written_tree "$(sed -n "s/^tree=//p" "$stamp")" "$(git -C "$WTP" write-tree)"
+check stamp_line_count "$(wc -l < "$stamp" | tr -d ' ')" 3
 
 # reuse: a second run aborts the merge in progress and merges again
 : > "$T/rc-calls"
@@ -163,6 +205,8 @@ check done-without-out-removed "$([ -e "$WTP" ] && echo yes || echo no)" no
 
 # --tip: the base tip without a merge
 : > "$T/rc-calls"
+printf "stale\n" > "$T/local/verifier/7/merged.stamp"
+stamp_md5=$(md5sum < "$T/local/verifier/7/merged.stamp")
 out=$(run 7 --tip --lints --build); rc=$?
 check tip-rc "$rc" 0
 check tip-one-job "$(calls)" 1
@@ -171,11 +215,52 @@ check tip-no-merge "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null
 check tip-no-pr-file "$([ -e "$WTP/feat.txt" ] && echo yes || echo no)" "no"
 check tip-clean "$(git -C "$WTP" status --porcelain)" ""
 check tip-log "$(grep -c "^log: $T/gates/verifier7-tip.log$" <<<"$out")" 1
+check stamp_not_on_tip "$(cat "$T/local/verifier/7/merged.stamp" 2> /dev/null | md5sum)" "$stamp_md5"
 # reuse after a merge run: --tip drops the merge in progress
 run 7 --lints > /dev/null
 run 7 --tip --build > /dev/null
 check tip-after-merge "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null && echo yes || echo no)" "no"
 run 7 --done > /dev/null
+
+# --tip after a merge run that left an untracked formal/**/.lake/ (the merge abort drops the tracked formal/.gitignore)
+WTP8=$T/clone/worktrees/verifier-8
+lake_untracked() { git -C "$WTP8" status --porcelain --untracked-files=all; }
+FAKE_PR_HEAD=$head_lake run 8 --lints > /dev/null
+mkdir -p "$WTP8/formal/core/.lake/build"
+: > "$WTP8/formal/core/.lake/build/x"
+: > "$T/rc-calls"
+out=$(run 8 --tip --lints); rc=$?
+check lake-tip-rc "$rc" 0
+check lake-tip-one-job "$(calls)" 1
+check lake-tip-tag "$(sed -n '5p' "$T/rc-calls")" "tip"
+check lake-tip-clean "$(lake_untracked)" "?? formal/core/.lake/build/x"
+# other dirt next to the cache still refuses
+: > "$WTP8/stray.txt"
+out=$(run 8 --tip --lints); rc=$?
+check lake-stray-rc "$rc" 1
+check lake-stray-msg "$(grep -c 'is not clean' <<<"$out")" 1
+rm "$WTP8/stray.txt"
+# a nested cache directory
+FAKE_PR_HEAD=$head_lake run 8 --lints > /dev/null
+rm -rf "$WTP8/formal"
+mkdir -p "$WTP8/formal/a/b/.lake"
+: > "$WTP8/formal/a/b/.lake/x"
+run 8 --tip --lints > /dev/null; check lake-nested-rc "$?" 0
+# a plain file named .lake is not a cache directory
+FAKE_PR_HEAD=$head_lake run 8 --lints > /dev/null
+rm -rf "$WTP8/formal"
+mkdir -p "$WTP8/formal/core"
+: > "$WTP8/formal/core/.lake"
+out=$(run 8 --tip --lints); rc=$?
+check lake-file-rc "$rc" 1
+check lake-file-msg "$(grep -c 'is not clean' <<<"$out")" 1
+rm -rf "$WTP8/formal"
+# a tracked change refuses
+printf 'edit\n' >> "$WTP8/shared.txt"
+run 8 --tip --lints > /dev/null; check lake-tracked-rc "$?" 1
+git -C "$WTP8" checkout -q -- shared.txt
+run 8 --done > /dev/null
+check lake-done-count "$(git -C "$T/clone" worktree list | wc -l | tr -d ' ')" "$n0"
 
 # conflict: exit 1 naming the file before any job; the merge is aborted
 : > "$T/rc-calls"
@@ -184,6 +269,7 @@ check conflict-rc "$rc" 1
 check conflict-file "$(grep -c '^conflict: shared.txt$' <<<"$out")" 1
 check conflict-no-job "$(calls)" 0
 check conflict-aborted "$(git -C "$WTP" rev-parse -q --verify MERGE_HEAD > /dev/null && echo yes || echo no)" "no"
+check stamp_removed_on_conflict "$([ -e "$T/local/verifier/7/merged.stamp" ] && echo yes || echo no)" no
 run 7 --done > /dev/null
 
 # a job that ends red or empty is exit 1; slot give-up (75) and a duplicate job (3) pass through

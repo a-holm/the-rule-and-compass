@@ -37,7 +37,8 @@
 //! | `mix <i> <numbers>` | #471: adaptive edit counts of island i, 14 numbers per generation |
 //! | `rng <i|main> <idx> <624 words>` | exact MT19937 state |
 //! | `ind <i> <error> <complexity> <tree>` | one population member |
-//! | `books <i> <sig|->...` | #1082: book signature of each member of island i (16 hex digits), written only under `--same-book-guard` |
+//! | `books <i> <sig|->...` | #1082: book signature of each member of island i (16 hex digits), written under a book fitness (`--fitness pnl`) and under `--same-book-guard` |
+//! | `fit_accept 1 <a0> <r0> ... <a8> <r8>` | #1450: the `--fit-accept fitness` totals, `[accepted, rejected]` per path in `FitPath` order, written only under `--fit-accept fitness` |
 //! | `qd_archive 1 <mode> <cells> <records> <fallbacks> <known_tag> <observed> <entries> <known>` | #1166: QD archive header, written only under `--qd-policy` |
 //! | `qd_visits` / `qd_centroid` / `qd_observed` / `qd_entry` / `qd_known` | #1166: the archive's visit counts, centroids, Lloyd sample, cell fronts and descriptor cache |
 //! | `progress 1 <window> <jaccard_sum> <confidence> <stability> <maturity> <percent> <best> <fronts> <jaccards> <seen>` | #1348: convergence tracker header, floats as 16 hex digits of their bit pattern |
@@ -81,6 +82,9 @@ const QD_ARCHIVE_VERSION: u32 = 1;
 /// #1348: the version field of the `progress` header this build reads and writes.
 const PROGRESS_VERSION: u32 = 1;
 
+/// #1450: the version field of the `fit_accept` record this build reads and writes.
+const FIT_ACCEPT_VERSION: u32 = 1;
+
 /// #1166: why a `--qd-policy` checkpoint without the archive records does not resume.
 pub const QD_ARCHIVE_MISSING: &str =
     "cannot resume: this --qd-policy checkpoint has no QD archive (written before #1166); rerun from generation 0";
@@ -95,8 +99,8 @@ pub struct Individual {
     /// #465: generations since the lineage began. Written only by
     /// `--selection afp` runs; every other checkpoint reads back 0.
     pub age: u32,
-    /// #1082: the book signature. Written only by `--same-book-guard` runs;
-    /// every other checkpoint reads back `None`.
+    /// #1082: the book signature. Written by a book-fitness run (`--fitness pnl`)
+    /// and by `--same-book-guard`; a checkpoint without the record reads back `None`.
     pub book: Option<crate::trading::BookSig>,
 }
 
@@ -301,6 +305,14 @@ pub struct Checkpoint {
     /// resume continues the readings of the run it continues. `None` for a file
     /// written before the tracker was saved (its readings restart at the resume).
     pub progress: Option<ProgressSnapshot>,
+    /// #1450: the `--fit-accept fitness` totals up to this checkpoint, so a resume
+    /// reports the whole run. `None` under `--fit-accept always`, and for a file
+    /// written without the record (its counts restart at the resume).
+    pub fit_accept: Option<crate::search::FitAcceptReport>,
+    /// #1450: the file carries `books` records, so each member's `book` is the
+    /// reading of the run and a resume keeps it where the re-scoring leaves the
+    /// error unchanged.
+    pub books_saved: bool,
 }
 
 /// The operators in [`Op::index`] order. The array index is exactly
@@ -765,7 +777,7 @@ impl Checkpoint {
                 let ages: Vec<String> = isl.population.iter().map(|ind| ind.age.to_string()).collect();
                 writeln!(out, "ages {} {}", i, ages.join(" ")).unwrap();
             }
-            if self.config.same_book_guard {
+            if self.config.same_book_guard || !self.config.fitness.is_metric() {
                 let books: Vec<String> = isl.population.iter().map(|ind| encode_book(ind.book)).collect();
                 writeln!(out, "books {} {}", i, books.join(" ")).unwrap();
             }
@@ -775,6 +787,9 @@ impl Checkpoint {
         }
         if let Some(p) = &self.progress {
             write_progress(p, &mut out); // #1348
+        }
+        if let Some(report) = &self.fit_accept {
+            write_fit_accept(report, &mut out); // #1450
         }
         out
     }
@@ -828,6 +843,7 @@ impl Checkpoint {
         let mut final_header: Option<(usize, usize, u64)> = None;
         let mut final_sols: Vec<Sol> = Vec::new();
         let mut qd = QdReader::default(); // #1166
+        let mut fit_accept: Option<crate::search::FitAcceptReport> = None; // #1450
         let mut progress = ProgressReader::default(); // #1348
 
         for (lineno, line) in lines.enumerate() {
@@ -1189,6 +1205,13 @@ impl Checkpoint {
                         return Err(format!("line {}: duplicate books record for island {}", lineno, i));
                     }
                 }
+                "fit_accept" => {
+                    if let Some(report) = parse_fit_accept(&parts, lineno)? {
+                        if fit_accept.replace(report).is_some() {
+                            return Err(format!("line {}: duplicate fit_accept record", lineno));
+                        }
+                    }
+                }
                 other if other.starts_with("qd_") => qd.record(&parts, lineno)?, // #1166
                 other if other == "progress" || other.starts_with("progress_") => progress.record(&parts, lineno)?, // #1348
                 other => {
@@ -1255,6 +1278,7 @@ impl Checkpoint {
             ));
         }
 
+        let books_saved = island_books.iter().any(Option::is_some); // #1450
         let expected_islands = config.islands.max(1);
         let mut islands = Vec::with_capacity(expected_islands);
         let mut stagnant = Vec::with_capacity(expected_islands);
@@ -1436,6 +1460,8 @@ impl Checkpoint {
             identity,
             qd,
             progress,
+            fit_accept,
+            books_saved,
         })
     }
 
@@ -2022,6 +2048,7 @@ fn build_config(fields: &BTreeMap<String, String>) -> Result<Config, String> {
         fit_irls, // #611
         fit_report: false,
         time_budget,
+        wall_budget: None,
         interim_chunk: false,
         predictor_samples,
         fit_samples, // #85
@@ -2397,6 +2424,34 @@ impl QdReader {
 /// for a file written before the line existed.
 pub fn book_missing_score(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix("book missing_score ").map(|v| v.trim().to_string()))
+}
+
+/// #1450: the `fit_accept` record, one `accepted rejected` pair per path.
+fn write_fit_accept(report: &crate::search::FitAcceptReport, out: &mut String) {
+    write!(out, "fit_accept {}", FIT_ACCEPT_VERSION).unwrap();
+    for [accepted, rejected] in report.pairs() {
+        write!(out, " {} {}", accepted, rejected).unwrap();
+    }
+    out.push('\n');
+}
+
+/// #1450: the counts of a `fit_accept` record. A version this build does not
+/// read gives `None`, so its counts restart at zero.
+fn parse_fit_accept(parts: &[&str], lineno: usize) -> Result<Option<crate::search::FitAcceptReport>, String> {
+    let version = parse_num::<u32>(parts, 1, lineno, "fit_accept version")?;
+    if version != FIT_ACCEPT_VERSION {
+        return Ok(None);
+    }
+    let want = 2 + 2 * crate::search::FitPath::ALL.len();
+    if parts.len() != want {
+        return Err(format!("line {}: fit_accept has {} count(s), expected {}", lineno, parts.len() - 2, want - 2));
+    }
+    let mut pairs = [[0u64; 2]; 9];
+    for (p, pair) in pairs.iter_mut().enumerate() {
+        pair[0] = parse_num(parts, 2 + 2 * p, lineno, "fit_accept accepted count")?;
+        pair[1] = parse_num(parts, 3 + 2 * p, lineno, "fit_accept rejected count")?;
+    }
+    Ok(Some(crate::search::FitAcceptReport::from_pairs(pairs)))
 }
 
 /// #1348: the `progress_*` records. Floats are written as 16 hex digits of

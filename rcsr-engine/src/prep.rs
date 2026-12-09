@@ -560,10 +560,16 @@ fn parse_source_bytes(
     if src.path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("zip")) == Some(true) {
         let archive = zip::ZipArchive::from_bytes(bytes)
             .map_err(|e| format!("{}: {}", src.path.display(), e))?;
-        for (name, bytes) in archive.read_extension(".csv")? {
+        for (name, bytes) in archive
+            .read_extension(".csv")
+            .map_err(|e| format!("{}: {}", src.path.display(), e))?
+        {
             texts.push((name.clone(), String::from_utf8_lossy(&bytes).to_string()));
         }
-        for (name, bytes) in archive.read_extension(".txt")? {
+        for (name, bytes) in archive
+            .read_extension(".txt")
+            .map_err(|e| format!("{}: {}", src.path.display(), e))?
+        {
             texts.push((name.clone(), String::from_utf8_lossy(&bytes).to_string()));
         }
         if texts.is_empty() {
@@ -2309,7 +2315,11 @@ TRANSFORMS:
   --allow-lockbox         permit labelled rows in the guarded box: --locked-test, else 2026H2 for undeclared data (final test only)
   --locked-test START,END|none
                           protocol locked test written to <out>.manifest.json; a
-                          rebuild of a declared output must repeat it (exit 2)
+                          rebuild of a declared output must repeat it (exit 2).
+                          START and END are epoch seconds or
+                          `YYYY-MM-DD[THH:MM:SS][Z]` (UTC); an impossible date or
+                          clock, another form, or an 8-digit compact date such as
+                          20300601 is refused (exit 2)
 
 FEATURES (explicit names):
   ret1 ret5 ma20_ratio ma60_ratio bb20_z atr14 natr14 rsi14 adx14 di_plus
