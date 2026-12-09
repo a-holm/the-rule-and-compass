@@ -64,7 +64,7 @@ When a chunk stops on `--time-budget` under `--interim-chunk`:
 - The development log `run_end` and the run manifest carry `interim true`. Its archive fields describe the search archive, not a reported front.
 - `rcsr walkforward --from-run`, `--front` and every other reader of a result file refuse the short document by name (exit 2 for `--from-run`). `rcsr verify-manifest` refuses an interim manifest with exit 2.
 
-A chunk that stops for another reason (`generations`, `patience`, `solved`, `front_stable`) is the last one in fact and writes the full report. The flag is an execution setting: it is not saved and not part of the config hash.
+A chunk that stops for another reason (`generations`, `patience`, `solved`, `front_stable`) is the last one in fact and writes the full report, except a chunk deferred by `--final-reserve` (see [Wall budget](#wall-budget)). The flag is an execution setting: it is not saved and not part of the config hash.
 
 The last chunk is run without the flag. Its checkpoint, archive and `run.json` equal those of the same chunks run without the flag, apart from timing fields. `tests/checkpoint.rs` pins the checkpoint bytes and the report across interim chunks, plain chunks and one uninterrupted run.
 

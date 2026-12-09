@@ -294,7 +294,7 @@ because that loop has neither.
 | `fit_refit_s`, `fit_refits` | #495: wall seconds and count of the exact CPU finalist refits after the last generation (GPU runs; `null` on a CPU run). `rcsr dev-report` ranks the refit as its own window beside the generation phases and prints it in the run table |
 | `fit_refit_busy_min_s`, `fit_refit_busy_max_s` | #1438: busy seconds of the least and the most loaded worker of the exact finalist refit, summed over refit calls (GPU runs; `null` on a CPU run). The workers claim one tree at a time, so the spread is the idle time of the faster workers before the last tree ends |
 | `irls_reweighted` | #611: constant fits of the search that ran on a reweighted L1 schedule (`--fit-irls reweighted` or `reweighted-final`); `0` with the default `nested` |
-| `interim` | #855: present and `true` only for an `--interim-chunk` run that stopped on `time_budget`; `archive` then describes the search archive at the last generation, not a reported front |
+| `interim` | #855: present and `true` only for an `--interim-chunk` run that stopped on `time_budget` or was deferred by `--final-reserve`; `archive` then describes the search archive at the last generation, not a reported front |
 | `budget_clock`, `wall_budget_exceeded_in_prep`, `final_deferred` | #1019: each present only when set: `budget_clock` is `"process"` for a stop by `--wall-budget`; `wall_budget_exceeded_in_prep` is `true` when the preparation used the whole wall budget; `final_deferred` is `true` for a chunk that left the final refit to the next resume (`--final-reserve`) |
 | `events`, `bytes`, `dropped` | log bookkeeping **before** this event; `dropped` counts events lost to the byte cap |
 | `end` | UTC end time |
