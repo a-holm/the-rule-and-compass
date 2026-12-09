@@ -147,3 +147,98 @@ fn a_refused_device_allocation_is_reported_with_its_bytes() {
     assert!(rcsr::gpu::GpuEvaluator::new(&cols, rows, vars, &y).is_none());
     assert_eq!(rcsr::gpu::last_alloc_failure(), Some(rows as u64 * vars as u64 * 4));
 }
+
+fn frac(v: f64) -> f64 {
+    v - v.floor()
+}
+
+/// #1080: a long/flat book fixture: `r = 0.01 x1 + noise` is the return, `y = r + 0.05 x2` the label.
+fn pnl_fixture() -> (Scratch, String, String) {
+    let dir = Scratch::new("check-plan");
+    let mut text = String::from("t,x1,x2,r,y\n");
+    for i in 0..600 {
+        let f = i as f64;
+        let x1 = frac(f * 0.618_033_988_749_894_9) - 0.5;
+        let x2 = frac(f * 0.754_877_666_246_692_7) - 0.5;
+        let noise = frac(f * 0.324_717_957_244_746) - 0.5;
+        let r = 0.01 * x1 + 0.0005 * noise;
+        text.push_str(&format!("{},{},{},{},{}\n", 1_600_000_000 + 900 * i, x1, x2, r, r + 0.05 * x2));
+    }
+    let data = dir.join("d.csv");
+    std::fs::write(&data, text).unwrap();
+    let spec = "{\"schema\":\"rcsr-target-spec/1\",\"targets\":[{\"column\":\"y\",\"name\":\"raw_target\",\
+         \"kind\":\"forward_return\",\"deprecated\":false,\"return_column\":\"r\",\"return_units\":\"log\",\
+         \"horizon_seconds\":900,\"entry_offset_seconds\":900,\"delay_seconds\":0,\
+         \"entry_price\":\"next open\",\"exit_price\":\"close\",\"offset\":0.0,\
+         \"scale\":{\"kind\":\"constant\",\"value\":1.0},\"clip\":null,\"units\":\"log_return\",\
+         \"cost_bps\":null,\"cost_in_label\":false,\"construction_columns\":[],\"note\":null}]}";
+    let spec_path = dir.join("s.json");
+    std::fs::write(&spec_path, spec).unwrap();
+    let (d, s) = (data.to_string_lossy().into_owned(), spec_path.to_string_lossy().into_owned());
+    (dir, d, s)
+}
+
+fn pnl_run(data: &str, spec: &str, extra: &[&str]) -> (Output, Option<rcsr::devlog::Json>) {
+    let out = rcsr_cmd::rcsr_on_device()
+        .args([
+            "--gpu", "--dispatch", "device", "--fit-strategy", "gpu", "--data", data, "--target", "y", "--vars", "x1,x2",
+            "--time", "t", "--split", "temporal", "--target-spec", spec, "--no-dev-log", "--seed", "3", "--generations", "6",
+            "--pop", "48", "--metric", "squared", "--json", "--quiet", "--objective", "pnl", "--cost-bps", "5",
+            "--validation-frac", "0.3", "--fitness", "pnl", "--min-holding", "12", "--min-trades", "20",
+        ])
+        .args(extra)
+        .output()
+        .expect("run rcsr");
+    let json = rcsr::devlog::Json::parse(String::from_utf8_lossy(&out.stdout).trim());
+    (out, json)
+}
+
+fn generation_sum(run: &rcsr::devlog::Json, key: &str) -> usize {
+    match run.get("gpu").and_then(|g| g.get("generations")) {
+        Some(rcsr::devlog::Json::Arr(gens)) => gens.iter().map(|g| g.get(key).and_then(|v| v.as_usize()).unwrap_or(0)).sum(),
+        _ => panic!("no gpu.generations"),
+    }
+}
+
+/// #1080: with the budget at which every planned term fits and the check
+/// columns and planes do not, an explicit device fit run exits 0, stays
+/// resident with no refusal, and reports the check off: `check_route` cpu
+/// with `device_memory`, no check terms and one `nonfinite_device_refused`.
+#[test]
+fn a_check_that_does_not_fit_leaves_the_run_resident_and_exits_0() {
+    if !has_device() {
+        return;
+    }
+    let (_dir, data, spec) = pnl_fixture();
+    let (out, run) = pnl_run(&data, &spec, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let run = run.expect("json");
+    let plan = run.get("gpu").and_then(|g| g.get("memory_plan")).expect("memory plan");
+    assert_eq!(plan.get("check_route").and_then(|v| v.as_str()), Some("device"));
+    let terms = plan.get("terms").unwrap();
+    let check = terms.get("check_f64").and_then(|v| v.as_usize()).unwrap() + terms.get("check_bits").and_then(|v| v.as_usize()).unwrap();
+    let required = plan.get("required_bytes").and_then(|v| v.as_usize()).unwrap();
+    assert!(check > 0 && required > check, "{required} {check}");
+    let slots = generation_sum(&run, "nonfinite") + generation_sum(&run, "nonfinite_trade_floor");
+    println!(
+        "check on: {} settled of {} full passes, {slots} check slots",
+        generation_sum(&run, "nonfinite_device"),
+        generation_sum(&run, "nonfinite_full")
+    );
+    assert!(generation_sum(&run, "nonfinite_full") > 0, "the fixture gives full check passes ({slots} check slots)");
+    assert_eq!(generation_sum(&run, "nonfinite_device_refused"), 0);
+
+    let budget = (required - check / 2).to_string();
+    let (out, run) = pnl_run(&data, &spec, &["--gpu-memory", budget.as_str()]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let run = run.expect("json");
+    let plan = run.get("gpu").and_then(|g| g.get("memory_plan")).expect("memory plan");
+    assert_eq!(plan.get("mode").and_then(|v| v.as_str()), Some("resident"));
+    assert_eq!(plan.get("fit_route").and_then(|v| v.as_str()), Some("device"));
+    assert_eq!(plan.get("check_route").and_then(|v| v.as_str()), Some("cpu"));
+    assert_eq!(plan.get("check_reason").and_then(|v| v.as_str()), Some("device_memory"));
+    assert_eq!(plan.get("terms").and_then(|t| t.get("check_f64")).and_then(|v| v.as_usize()), Some(0));
+    assert!(matches!(plan.get("refusal"), Some(rcsr::devlog::Json::Null)), "refusal is not null");
+    assert_eq!(generation_sum(&run, "nonfinite_device_refused"), 1);
+    assert_eq!(generation_sum(&run, "nonfinite_device"), 0);
+}

@@ -191,11 +191,16 @@ pub struct EvalCheckLedger {
     pub full_passes: u64,
     /// Full passes that came out finite on the CPU.
     pub finite: u64,
+    /// #1080: seconds of the device check: programs, device pass, planes,
+    /// the patch of undecided rows and the book priced from the planes.
+    pub device_s: f64,
+    /// #1080: of `full_passes`, the slots the device check settled.
+    pub device_settled: u64,
 }
 
 impl EvalCheckLedger {
     pub fn seconds(&self) -> f64 {
-        self.prefix_s + self.pool_s
+        self.prefix_s + self.pool_s + self.device_s
     }
 }
 
@@ -516,6 +521,8 @@ impl RunLedger {
         self.eval_check.early_rows += c.early_rows;
         self.eval_check.full_passes += c.full_passes;
         self.eval_check.finite += c.finite;
+        self.eval_check.device_s += keep(c.device_s);
+        self.eval_check.device_settled += c.device_settled;
     }
 
     pub fn eval_check(&self) -> EvalCheckLedger {
@@ -1168,6 +1175,8 @@ mod tests {
             early_rows: 40_000,
             full_passes: 6,
             finite: 2,
+            device_s: 0.5,
+            device_settled: 1,
         };
         l.record_eval_check(c);
         l.record_eval_check(EvalCheckLedger { pool_s: f64::NAN, prefix_s: -1.0, slots: 1, ..Default::default() });
@@ -1177,13 +1186,13 @@ mod tests {
         assert_eq!(l.unaccounted_s(), 0.0);
         let got = l.eval_check();
         assert_eq!((got.slots, got.trade_floor_slots, got.bound_flat, got.full_passes, got.finite), (11, 4, 3, 6, 2));
-        assert_eq!(got.early_rows, 40_000);
-        assert_eq!(got.seconds(), 1.75);
+        assert_eq!((got.early_rows, got.device_settled), (40_000, 1));
+        assert_eq!(got.seconds(), 2.25);
         let mut total = RunLedger::new();
         total.absorb(&l);
         total.absorb(&l);
         assert_eq!(total.eval_check().slots, 22);
-        assert_eq!(total.eval_check().seconds(), 3.5);
+        assert_eq!(total.eval_check().seconds(), 4.5);
     }
 
     #[test]

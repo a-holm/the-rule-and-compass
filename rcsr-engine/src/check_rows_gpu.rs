@@ -87,9 +87,9 @@ pub struct SettledSlot {
 }
 
 /// The exact f64 columns and the batch buffers of the check, on the context of
-/// `ev`.
-pub struct CheckRows<'a> {
-    _ev: &'a mut GpuEvaluator,
+/// an evaluator. It frees device memory of that context when dropped, so it
+/// must be dropped before the evaluator; [`CheckRows`] ties it to a borrow.
+pub struct DeviceCheck {
     ctx: *mut c_void,
     h: *mut c_void,
     rows: usize,
@@ -97,9 +97,28 @@ pub struct CheckRows<'a> {
     words: usize,
 }
 
-impl Drop for CheckRows<'_> {
+impl Drop for DeviceCheck {
     fn drop(&mut self) {
         unsafe { rc_check_destroy(self.h) };
+    }
+}
+
+/// A [`DeviceCheck`] that borrows its evaluator for its whole life.
+pub struct CheckRows<'a> {
+    _ev: &'a mut GpuEvaluator,
+    inner: DeviceCheck,
+}
+
+impl std::ops::Deref for CheckRows<'_> {
+    type Target = DeviceCheck;
+    fn deref(&self) -> &DeviceCheck {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for CheckRows<'_> {
+    fn deref_mut(&mut self) -> &mut DeviceCheck {
+        &mut self.inner
     }
 }
 
@@ -109,6 +128,16 @@ impl GpuEvaluator {
     /// leaves the evaluator unchanged. `word_cap` bounds the program words of
     /// one batch.
     pub fn check_rows<'a>(&'a mut self, cols: &[Vec<f64>], word_cap: usize) -> Result<CheckRows<'a>, String> {
+        let inner = unsafe { self.device_check(cols, word_cap)? };
+        Ok(CheckRows { _ev: self, inner })
+    }
+
+    /// #1080: [`Self::check_rows`] without the borrow, for a check that lives
+    /// as long as the search that owns this evaluator.
+    ///
+    /// # Safety
+    /// The result must be dropped before this evaluator.
+    pub(crate) unsafe fn device_check(&mut self, cols: &[Vec<f64>], word_cap: usize) -> Result<DeviceCheck, String> {
         let rows = self.rows();
         if cols.is_empty() || cols.iter().any(|c| c.len() != rows) {
             return Err(format!("the check columns do not match the {rows} resident rows"));
@@ -121,7 +150,7 @@ impl GpuEvaluator {
             let msg = check_error();
             return Err(if msg.contains("refused") { refused_allocation("the exact check columns") } else { msg });
         }
-        let out = CheckRows { _ev: self, ctx, h, rows, nvars: cols.len(), words: rows.div_ceil(32) };
+        let out = DeviceCheck { ctx, h, rows, nvars: cols.len(), words: rows.div_ceil(32) };
         for (k, c) in cols.iter().enumerate() {
             if unsafe { rc_check_set_col(out.h, k as i32, c.as_ptr()) } != 0 {
                 return Err(format!("uploading check column {k} failed"));
@@ -141,7 +170,7 @@ fn pack(programs: &[Vec<u32>]) -> (Vec<u32>, Vec<u32>) {
     (words, off)
 }
 
-impl CheckRows<'_> {
+impl DeviceCheck {
     pub fn rows(&self) -> usize {
         self.rows
     }
@@ -574,6 +603,67 @@ mod tests {
         }
         let ms = start.elapsed().as_secs_f64() * 1e3 / (reps * slots) as f64;
         println!("device check cost: {n} rows, {slots} slots per batch, {ms:.3} ms per slot (device pass and plane copy), {undecided} undecided rows in total");
+    }
+
+    /// #1080: the full-row timing gate of option (b): milliseconds per slot of
+    /// the device pass with the plane download, the patch of undecided rows
+    /// and the CPU book priced from the planes, at 1,996,201 rows, the 14
+    /// operators, band 0, hold 12, 8 blocks and 500 trades.
+    #[test]
+    #[ignore = "timing gate, run by hand through the test lock"]
+    fn device_check_timing_gate_at_the_h1_shape() {
+        let (n, slots) = (1_996_201usize, 64usize);
+        let (cols, slice) = fixture(n, 40, 29);
+        let Some(mut ev) = evaluator(n, 4) else { return };
+        let spec = TradingSpec { cost_bps: 2.0, min_trades: 500, min_holding: 12, ..Default::default() };
+        let book = FitnessBook::with_blocks(&slice, &spec, 900.0, 8, 1.0).expect("book");
+        let t = Thresholds::new(book.threshold(), book.band()).unwrap();
+        let mut r = Rng(0x1080_7135);
+        let mut trees = named();
+        while trees.len() < slots {
+            let mut pool = Vec::new();
+            let tree = tree14(&mut r, 4, 4, &mut pool);
+            if crate::flat_bound::rows::compile_check_program(&tree, 4).is_some() {
+                trees.push(tree);
+            }
+        }
+        let mut check = ev.check_rows(&cols, slots * 512).expect("upload");
+        let programs: Vec<Vec<u32>> = trees.iter().map(|tree| check.compile(tree).expect("encodable")).collect();
+        check.check_batch(&programs, t).expect("warm up");
+        let _ = book.regret_shape_signed_planes(&vec![0; n.div_ceil(32)], &vec![0; n.div_ceil(32)]);
+        let reps = 5;
+        let (mut device_s, mut settle_s, mut price_s) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut settled, mut inf, mut unsettled, mut undecided_rows) = (0usize, 0usize, 0usize, 0u64);
+        for _ in 0..reps {
+            let start = std::time::Instant::now();
+            let device = check.check_batch(&programs, t).expect("batch");
+            device_s += start.elapsed().as_secs_f64();
+            for (tree, d) in trees.iter().zip(device) {
+                undecided_rows += d.undecided_count as u64;
+                let start = std::time::Instant::now();
+                let s = check.settle(d, t, |row| crate::expr::eval(tree, &row_x(&cols, row)));
+                settle_s += start.elapsed().as_secs_f64();
+                match s.state {
+                    SlotState::Settled => {
+                        let start = std::time::Instant::now();
+                        std::hint::black_box(book.regret_shape_signed_planes(&s.enter, &s.stay).expect("a plane-priced book"));
+                        price_s += start.elapsed().as_secs_f64();
+                        settled += 1;
+                    }
+                    SlotState::Inf => inf += 1,
+                    SlotState::Unsettled => unsettled += 1,
+                }
+            }
+        }
+        let per = |s: f64| s * 1e3 / (reps * slots) as f64;
+        println!(
+            "timing gate: {n} rows, {slots} slots per batch, {reps} batches: {:.3} ms per slot in all (device pass and planes {:.3}, patch {:.3}, book from planes {:.3}); {:.3} ms per priced slot for the book; settled {settled} inf {inf} unsettled {unsettled}, {undecided_rows} undecided rows",
+            per(device_s + settle_s + price_s),
+            per(device_s),
+            per(settle_s),
+            per(price_s),
+            if settled > 0 { price_s * 1e3 / settled as f64 } else { 0.0 }
+        );
     }
 
     #[test]
