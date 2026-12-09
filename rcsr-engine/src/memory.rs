@@ -557,6 +557,12 @@ pub const DEVICE_PARTIALS_CAP_BYTES: u64 = 64 << 20;
 /// Cap of one exact rank or order-statistic wave.
 pub const DEVICE_STAT_WAVE_BYTES: u64 = 512 << 20;
 const DEVICE_BUFFER_BASE_BYTES: u128 = 1 << 20;
+
+/// Device bytes of one block of the band kernels' ballot buffer: `RC_PNL_BALLOT_WORDS` words (8 warps x 3 x 256 steps).
+const DEVICE_PNL_BALLOT_BLOCK_BYTES: u128 = 8 * 3 * 256 * 4;
+
+/// Candidates per band launch: `RC_PNL_BALLOT_CAP`.
+const DEVICE_PNL_BALLOT_CAP: u128 = 1024;
 const DEVICE_STAT_ROW_BYTES: u128 = 64;
 const DEVICE_STAT_WAVE_TRIALS: u128 = 6;
 const DEVICE_TILE_MIN_ROWS: u64 = 512;
@@ -800,7 +806,8 @@ fn device_buffer_bytes(w: &DeviceWorkload) -> u128 {
     let slots = 2 * (2 * p * width * 4);
     let score_and_hash = (12 + 8) * p;
     let fit_region = 5 * p * (4 * width + 96) / 4;
-    DEVICE_BUFFER_BASE_BYTES + slots + score_and_hash + fit_region
+    let ballots = if w.pnl_book { p.min(DEVICE_PNL_BALLOT_CAP) * DEVICE_PNL_BALLOT_BLOCK_BYTES } else { 0 };
+    DEVICE_BUFFER_BASE_BYTES + slots + score_and_hash + fit_region + ballots
 }
 
 fn plan_core(w: &DeviceWorkload, d: &DeviceInfo, caps: &DeviceCaps) -> DevicePlan {
@@ -1519,7 +1526,7 @@ mod tests {
         let plain = device_plan(&w, &d, &caps);
         let book = device_plan(&DeviceWorkload { pnl_book: true, ..w }, &d, &caps);
         assert_eq!(book.terms.side_vectors - plain.terms.side_vectors, 4_775_757 * 9);
-        assert_eq!(book.required - plain.required, 4_775_757 * 9);
+        assert_eq!(book.required - plain.required, 4_775_757 * 9 + 1_000 * 24_576, "the rows and the ballot blocks");
         // #1178: more than 8 blocks add a block id byte per row.
         let wide = device_plan(&DeviceWorkload { pnl_book: true, pnl_block_ids: true, ..w }, &d, &caps);
         assert_eq!(wide.terms.side_vectors - plain.terms.side_vectors, 4_775_757 * 10);
@@ -1595,5 +1602,16 @@ mod tests {
         }
         let none = device_plan(&workload(34, 1_000, false), &d, &DeviceCaps::new(None));
         assert_eq!(none.check_route, StageRoute::Cpu("not_requested"));
+    }
+
+    /// The band kernels' ballot buffer is a device allocation of a book run: the plan counts it, capped at 1024 blocks.
+    #[test]
+    fn the_plan_counts_the_ballot_buffer_of_a_book_run() {
+        let d = rtx3060(11_353);
+        let book = |candidates| DeviceWorkload { pnl_book: true, ..workload(34, candidates, false) };
+        let plain = |candidates| DeviceWorkload { pnl_book: false, ..workload(34, candidates, false) };
+        let buffers = |w: &DeviceWorkload| device_plan(w, &d, &DeviceCaps::new(None)).terms.buffers;
+        assert_eq!(buffers(&book(96)) - buffers(&plain(96)), 96 * 24_576);
+        assert_eq!(buffers(&book(5_000)) - buffers(&plain(5_000)), 1_024 * 24_576);
     }
 }

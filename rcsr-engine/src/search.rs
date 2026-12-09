@@ -14645,7 +14645,7 @@ mod tests {
             .iter()
             .map(|t| {
                 let mut ind = Ind::evaluated(t.clone(), &view, cfg);
-                ind.error = f64::NAN;
+                ind.error = f64::INFINITY;
                 ind.book = None;
                 ind
             })
@@ -14769,10 +14769,6 @@ mod tests {
         assert!(refused.nonfinite_full > 0, "{refused:?}");
         assert_eq!(g.ev.alloc_report().refused_tag, "check_f64");
         assert!(matches!(g.device_check, DeviceCheckState::Off));
-        if std::env::var_os("RCSR_UNDER_SANITIZER").is_some() {
-            return;
-        }
-
         let run = |gpu_memory: Option<u64>| {
             let cfg = Config {
                 generations: 6,
@@ -14781,6 +14777,7 @@ mod tests {
                 seed: 11,
                 gpu_memory,
                 pipeline_depth: 0,
+                ops: vec![Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Exp, Op::Tanh, Op::Logistic, Op::Gauss, Op::Square, Op::Neg, Op::Abs, Op::Min, Op::Max],
                 ..device_check_cfg(device_check_book_of(&slice, 0.0, 12, 64, 8, BookOption::None))
             };
             run_resumable(&cfg, &s, &s, None, 1, |_| {}).expect("search runs")
