@@ -1526,7 +1526,7 @@ mod tests {
         let plain = device_plan(&w, &d, &caps);
         let book = device_plan(&DeviceWorkload { pnl_book: true, ..w }, &d, &caps);
         assert_eq!(book.terms.side_vectors - plain.terms.side_vectors, 4_775_757 * 9);
-        assert_eq!(book.required - plain.required, 4_775_757 * 9);
+        assert_eq!(book.required - plain.required, 4_775_757 * 9 + 1_000 * 24_576, "the rows and the ballot blocks");
         // #1178: more than 8 blocks add a block id byte per row.
         let wide = device_plan(&DeviceWorkload { pnl_book: true, pnl_block_ids: true, ..w }, &d, &caps);
         assert_eq!(wide.terms.side_vectors - plain.terms.side_vectors, 4_775_757 * 10);
