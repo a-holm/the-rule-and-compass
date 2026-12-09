@@ -75,11 +75,11 @@ theorem epsDomZ_not_transitive :
 The three parameters follow the same rule as `Rcsr.Pareto.canonicalize` and `Rcsr.Pareto.tryInsert`. -/
 
 /-- `canonical_front`. -/
-def canonicalFront := canonicalFrontBy sortLe trimIdxEnds rejectNonFinite
+def canonicalFront := canonicalFrontBy canonLe trimIdxEnds rejectNonFinite
 
-/-- A permutation of the candidates changes nothing when no two different candidates are tied. -/
-theorem canonicalFront_perm_of_noTie (dom near : Mem → Mem → Bool) (cap : Nat) (xs ys : List Mem)
-    (h : xs.Perm ys) (hx : NoTie sortLe xs) : canonicalFront dom near cap xs = canonicalFront dom near cap ys :=
-  canonicalFrontBy_perm_of_noTie sortLe sortLe_total sortLe_trans trimIdxEnds rejectNonFinite dom near cap xs ys h hx
+/-- A permutation of the candidates changes nothing, for every bit pattern. -/
+theorem canonicalFront_perm (dom near : Mem → Mem → Bool) (cap : Nat) (xs ys : List Mem)
+    (h : xs.Perm ys) : canonicalFront dom near cap xs = canonicalFront dom near cap ys :=
+  canonicalFrontBy_canonLe_perm trimIdxEnds rejectNonFinite dom near cap xs ys h
 
 end Rcsr.Search

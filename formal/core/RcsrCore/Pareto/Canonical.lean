@@ -4,7 +4,7 @@ import RcsrCore.Pareto.Order
 Model of `Archive::canonicalize` and `Archive::hash` in `rcsr-engine/src/pareto.rs`.
 
 `canonicalizeBy le idx cap xs` is the function with its sort comparator `le` and its trim index rule `idx` as
-parameters, so that one set of theorems covers both index rules (`ad228547` and #1463) and both sort orders (#1465 adds the fourth key).
+parameters, so that one set of theorems covers both index rules (`ad228547` and #1463) and both sort orders (the three keys and the four keys of #1465).
 `canonicalize` and `archiveHash` name the instance that models the Rust text.
 
 Limits: `sort_by` is modelled by `List.mergeSort` (both are stable). The staircase loop and the trim loop are restated
@@ -184,26 +184,20 @@ theorem zero_tie_closed_by_canonLe (idx : Nat → Nat → Nat → Nat) (cap : Na
 
 /-! ### The instance that models the Rust text
 
-The comparator is `sortLe` until `fn canonical_order` of #1465 exists in `pareto.rs`, then `canonLe`.
+The comparator is `canonLe`, the order of `fn canonical_order` in `pareto.rs`.
 The index rule is `trimIdxEnds`, the rule of #1463. -/
 
 /-- `Archive::canonicalize`. -/
-def canonicalize (cap : Nat) (xs : List Mem) : List Mem := canonicalizeBy sortLe trimIdxEnds cap xs
+def canonicalize (cap : Nat) (xs : List Mem) : List Mem := canonicalizeBy canonLe trimIdxEnds cap xs
 /-- `Archive::hash`. -/
-def archiveHash (xs : List Mem) : W := archiveHashBy sortLe xs
+def archiveHash (xs : List Mem) : W := archiveHashBy canonLe xs
 
-/-- A permutation changes nothing when no two different members are tied. -/
-theorem canonicalize_perm_of_noTie (cap : Nat) (xs ys : List Mem) (h : xs.Perm ys) (hx : NoTie sortLe xs) :
+/-- A permutation of the members changes nothing, for every bit pattern. -/
+theorem canonicalize_perm (cap : Nat) (xs ys : List Mem) (h : xs.Perm ys) :
     canonicalize cap xs = canonicalize cap ys :=
-  canonicalizeBy_perm_of_noTie sortLe sortLe_total sortLe_trans trimIdxEnds cap xs ys h hx
+  canonicalizeBy_canonLe_perm trimIdxEnds cap xs ys h
 
-theorem archiveHash_perm_of_noTie (xs ys : List Mem) (h : xs.Perm ys) (hx : NoTie sortLe xs) :
-    archiveHash xs = archiveHash ys :=
-  archiveHashBy_perm_of_noTie sortLe sortLe_total sortLe_trans xs ys h hx
-
-theorem canonicalize_perm_quot (cap : Nat) (xs ys : List Mem)
-    (h : (xs.map qkey).Perm (ys.map qkey)) (hn : ∀ m, m ∈ xs → isNaN m.err = false) :
-    (canonicalize cap xs).map qkey = (canonicalize cap ys).map qkey :=
-  canonicalizeBy_sortLe_perm_quot trimIdxEnds cap xs ys h hn
+theorem archiveHash_perm (xs ys : List Mem) (h : xs.Perm ys) : archiveHash xs = archiveHash ys :=
+  archiveHashBy_canonLe_perm xs ys h
 
 end Rcsr.Pareto

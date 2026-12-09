@@ -77,14 +77,14 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn canonicalize(&mut self) {"
 close = "}"
-sha256 = "ee162dba6199ff351998443693fa1082296a8498ee9a09eb2bb15b0634610b70"
+sha256 = "b2b27165a789b9b9b06fd7ce2ff073287212c5043058e3418ba0418e42f0243d"
 
 [[model.span]]
 role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn hash(&self) -> u64 {"
 close = "}"
-sha256 = "fd6a553534623e47e693aa70595d86afb4d6eb0590031eb4e38a495465d721d9"
+sha256 = "b6af4b1a07e7ae4788427a910043dda80ff548bafe96dc44c93580d9e3f3f0a1"
 
 [[model.span]]
 role = "modelled"
@@ -647,7 +647,7 @@ role = "modelled"
 file = "rcsr-engine/src/search.rs"
 anchor = "fn canonical_front(cap: usize, mut scored: Vec<Sol>) -> Archive {"
 close = "}"
-sha256 = "7df8e97a0602b9c9f92b1edb463445aba683afdd910affb6d2c9533a0bbb34b9"
+sha256 = "655ad3b96a27d69747a46df6df7fb993d4f23a64dc30b1fc27e633f6a2690e4a"
 
 [[model.span]]
 role = "modelled"
