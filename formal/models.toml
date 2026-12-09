@@ -608,7 +608,7 @@ role = "modelled"
 file = "rcsr-engine/src/qd.rs"
 anchor = "fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {"
 close = "}"
-sha256 = "175f19728439422645355e2d30dc6a5498ddbf653b3b3d82a25ad58e34a6f8dc"
+sha256 = "2f1c42a7b10d456e03b00c41346e1152cd0a0867272fbc91f0d45478dbc2cf65"
 
 [[model.span]]
 role = "modelled"

@@ -90,7 +90,9 @@ CVT cell count `K` (`2..=512`; `K = 512` is the design size) and
   with the same ε-dominance rule as the global archive. Insertion is
   deterministic: fixed island/population/archive order, dominated candidates
   dropped, equal cost/error keeps the first entry, the middle cost level is
-  dropped at the cap.
+  dropped at the cap. `QdArchive::insert` returns whether the set of entries of
+  the cell changed: a candidate that the cap trim removes again returns `false`
+  (`qd::tests::insert_return_matches_the_set_change_on_a_seeded_stream`).
 
 ## Search policy
 
