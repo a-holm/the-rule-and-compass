@@ -1091,7 +1091,9 @@ The hash box has two well-posed readings, and only those are claimed:
 2. **Content equivalence on a fixed candidate stream.** The front is reduced by
    `Archive::canonicalize` to a monotone `(cost, error)` staircase: sort by
    `(cost, error, structural hash)`, keep the best per cost, keep only strictly
-   improving errors as cost rises, then trim the cap deterministically. The
+   improving errors as cost rises, then trim to the cap by an even spread that
+   keeps the lowest-cost member and, for a cap of two or more, the lowest-error
+   member (`pareto::tests::canonicalize_trim_keeps_both_ends`). The
    hash is FNV-1a over `(cost bits, error bits, structural hash)` in that order,
    so a fixed member set hashes the same however it arrived
    (`pareto::tests::hash_is_content_equivalent_for_a_fixed_candidate_stream`).

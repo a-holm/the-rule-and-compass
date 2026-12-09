@@ -320,16 +320,16 @@ theorem canonLe_costLe (a b : Mem) (h : canonLe a b = true) : costLe a b = true 
 /-! ### The instance that models the Rust text -/
 
 theorem canonicalize_sublist (cap : Nat) (xs : List Mem) : (canonicalize cap xs).Sublist (xs.mergeSort sortLe) :=
-  canonicalizeBy_sublist sortLe trimIdx trimIdx_rises cap xs
+  canonicalizeBy_sublist sortLe trimIdxEnds trimIdxEnds_rises cap xs
 theorem canonicalize_length (cap : Nat) (xs : List Mem) : (canonicalize cap xs).length ≤ max cap 1 :=
-  canonicalizeBy_length sortLe trimIdx cap xs
+  canonicalizeBy_length sortLe trimIdxEnds cap xs
 theorem canonicalize_step (cap : Nat) (xs : List Mem) : (canonicalize cap xs).Pairwise Step :=
-  canonicalizeBy_step sortLe sortLe_total sortLe_trans sortLe_costLe trimIdx trimIdx_rises cap xs
+  canonicalizeBy_step sortLe sortLe_total sortLe_trans sortLe_costLe trimIdxEnds trimIdxEnds_rises cap xs
 theorem canonicalize_idempotent (cap : Nat) (xs : List Mem) :
     canonicalize cap (canonicalize cap xs) = canonicalize cap xs :=
-  canonicalizeBy_idempotent sortLe sortLe_total sortLe_trans sortLe_costLe trimIdx trimIdx_rises
-    (trimIdx_first 1 1) cap xs
+  canonicalizeBy_idempotent sortLe sortLe_total sortLe_trans sortLe_costLe trimIdxEnds trimIdxEnds_rises
+    (trimIdxEnds_first 1 1) cap xs
 theorem canonicalize_head? (cap : Nat) (xs : List Mem) : (canonicalize cap xs).head? = (xs.mergeSort sortLe).head? :=
-  canonicalizeBy_head? sortLe trimIdx trimIdx_first cap xs
+  canonicalizeBy_head? sortLe trimIdxEnds trimIdxEnds_first cap xs
 
 end Rcsr.Pareto

@@ -160,14 +160,19 @@ impl Archive {
                 staircase.push(sol);
             }
         }
-        // The cap trims deterministically: keep an even prefix spread so the
-        // low-cost end, which is what a person reads, is never dropped.
+        // The cap trims deterministically: an even spread that always keeps the
+        // lowest-cost member and, for a cap of two or more, the lowest-error
+        // member. A cap of one keeps the lowest-cost member, as `prune` does.
         if staircase.len() > self.cap {
             let cap = self.cap.max(1);
             let n = staircase.len();
             let mut trimmed = Vec::with_capacity(cap);
-            for k in 0..cap {
-                trimmed.push(staircase[k * n / cap].clone());
+            if cap == 1 {
+                trimmed.push(staircase[0].clone());
+            } else {
+                for k in 0..cap {
+                    trimmed.push(staircase[k * (n - 1) / (cap - 1)].clone());
+                }
             }
             staircase = trimmed;
         }
@@ -333,6 +338,99 @@ mod tests {
         let errors: Vec<f64> = s.iter().map(|x| x.error).collect();
         assert_eq!(&errors[..2], &[0.9, 0.5]);
         assert!(errors[2].is_nan());
+    }
+
+    fn trim_fixture(cap: usize, n: usize) -> Archive {
+        let mut a = Archive::new(cap);
+        a.items = (1..=n)
+            .map(|k| sol(k as f64, 1.0 / k as f64, k as f64))
+            .collect();
+        a
+    }
+
+    #[test]
+    fn canonicalize_trim_keeps_both_ends() {
+        for (cap, n) in [(2, 5), (3, 7), (20, 21), (100, 101), (4000, 4001)] {
+            let mut a = trim_fixture(cap, n);
+            a.canonicalize();
+            assert_eq!(a.items.len(), cap, "cap {cap} n {n}");
+            assert_eq!(a.items[0].cost, 1.0, "cap {cap} n {n}");
+            assert_eq!(a.items[cap - 1].cost, n as f64, "cap {cap} n {n}");
+            for pair in a.items.windows(2) {
+                assert!(pair[1].cost > pair[0].cost, "cap {cap} n {n}");
+                assert!(pair[1].error < pair[0].error, "cap {cap} n {n}");
+            }
+        }
+        let mut a = trim_fixture(2, 5);
+        a.canonicalize();
+        let costs: Vec<f64> = a.items.iter().map(|s| s.cost).collect();
+        assert_eq!(costs, vec![1.0, 5.0]);
+    }
+
+    #[test]
+    fn canonicalize_trim_cap_one_keeps_the_lowest_cost() {
+        let mut a = trim_fixture(1, 3);
+        a.canonicalize();
+        assert_eq!(a.items.len(), 1);
+        assert_eq!(a.items[0].cost, 1.0);
+    }
+
+    #[test]
+    fn canonicalize_trim_is_idempotent() {
+        let bits = |a: &Archive| -> Vec<(u64, u64)> {
+            a.items
+                .iter()
+                .map(|s| (s.cost.to_bits(), s.error.to_bits()))
+                .collect()
+        };
+        let mut a = trim_fixture(3, 7);
+        a.canonicalize();
+        let first = bits(&a);
+        let hash = a.hash();
+        a.canonicalize();
+        assert_eq!(bits(&a), first);
+        assert_eq!(a.hash(), hash);
+    }
+
+    #[test]
+    fn canonicalize_without_a_binding_cap_keeps_every_member() {
+        for (cap, n) in [(5, 5), (6, 5)] {
+            let mut a = trim_fixture(cap, n);
+            a.canonicalize();
+            assert_eq!(a.items.len(), n, "cap {cap} n {n}");
+        }
+        let mut a = Archive::new(3);
+        a.canonicalize();
+        assert!(a.items.is_empty());
+    }
+
+    #[test]
+    fn try_insert_never_exceeds_the_cap() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for cap in 1..=6usize {
+            for _ in 0..2000 {
+                let mut a = Archive::new(cap);
+                let count = 1 + next() % 30;
+                for i in 0..count {
+                    let r = next();
+                    let cost = (1 + r % 12) as f64;
+                    let error = ((r >> 8) % 1000) as f64 / 1000.0;
+                    a.try_insert(sol(cost, error, i as f64));
+                    assert!(a.items.len() <= cap, "cap {cap}");
+                }
+                let best = a.items.iter().map(|s| s.error).fold(f64::INFINITY, f64::min);
+                a.canonicalize();
+                assert!(a.items.len() <= cap, "cap {cap}");
+                let kept = a.items.iter().map(|s| s.error).fold(f64::INFINITY, f64::min);
+                assert_eq!(kept.to_bits(), best.to_bits(), "cap {cap}");
+            }
+        }
     }
 
     /// #1082: one long/flat book has one error, so the dominance test already

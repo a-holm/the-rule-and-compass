@@ -77,7 +77,7 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn canonicalize(&mut self) {"
 close = "}"
-sha256 = "f80cdadbc75b1d425609fccbca50365e896d12b0604323b3d64a52ad171d122c"
+sha256 = "ee162dba6199ff351998443693fa1082296a8498ee9a09eb2bb15b0634610b70"
 
 [[model.span]]
 role = "modelled"
