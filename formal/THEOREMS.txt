@@ -561,7 +561,7 @@ Rcsr.Pareto.Mem.mk.sizeOf_spec kernel
 Rcsr.Pareto.archiveHashBy_canonLe_perm bv_decide
 Rcsr.Pareto.archiveHashBy_congr kernel
 Rcsr.Pareto.archiveHashBy_perm_of_noTie kernel
-Rcsr.Pareto.archiveHash_perm_of_noTie bv_decide
+Rcsr.Pareto.archiveHash_perm bv_decide
 Rcsr.Pareto.bestLe_total bv_decide
 Rcsr.Pareto.bestLe_trans bv_decide
 Rcsr.Pareto.canonLe_antisymm bv_decide
@@ -582,8 +582,7 @@ Rcsr.Pareto.canonicalizeBy_sublist kernel
 Rcsr.Pareto.canonicalize_head? kernel
 Rcsr.Pareto.canonicalize_idempotent bv_decide
 Rcsr.Pareto.canonicalize_length kernel
-Rcsr.Pareto.canonicalize_perm_of_noTie bv_decide
-Rcsr.Pareto.canonicalize_perm_quot bv_decide
+Rcsr.Pareto.canonicalize_perm bv_decide
 Rcsr.Pareto.canonicalize_step bv_decide
 Rcsr.Pareto.canonicalize_sublist kernel
 Rcsr.Pareto.costLe_total bv_decide
@@ -696,7 +695,7 @@ Rcsr.Qd.cellShrink_length kernel
 Rcsr.Qd.cellShrink_subset kernel
 Rcsr.Search.canonicalFrontBy_canonLe_perm bv_decide
 Rcsr.Search.canonicalFrontBy_perm_of_noTie kernel
-Rcsr.Search.canonicalFront_perm_of_noTie bv_decide
+Rcsr.Search.canonicalFront_perm bv_decide
 Rcsr.Search.epsDomZ_not_transitive kernel
 Rcsr.Search.foldl_tryInsertBy_length kernel
 Rcsr.Search.foldl_tryInsertBy_subset kernel

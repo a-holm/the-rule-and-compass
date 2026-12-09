@@ -5999,15 +5999,11 @@ fn select_population(candidates: &mut Vec<Ind>, pop: usize) {
 
 /// The canonical front of a scored candidate set (#330). Epsilon-dominance is
 /// not transitive, so arrival order would decide membership. The candidates are
-/// first put in the canonical `(cost, error, structural hash)` order, which
-/// makes the insertion sequence, and so the front, a function of the set.
+/// first put in [`crate::pareto::canonical_order`], which makes the insertion
+/// sequence, and so the front, a function of the multiset of
+/// `(cost bits, error bits, structural hash)`.
 fn canonical_front(cap: usize, mut scored: Vec<Sol>) -> Archive {
-    scored.sort_by(|a, b| {
-        a.cost
-            .total_cmp(&b.cost)
-            .then(crate::error_order::cmp_error(a.error, b.error))
-            .then(expr::structural_hash(&a.tree).cmp(&expr::structural_hash(&b.tree)))
-    });
+    scored.sort_by(crate::pareto::canonical_order);
     let mut out = Archive::new(cap);
     for sol in scored {
         out.try_insert(sol);
@@ -12727,6 +12723,29 @@ mod tests {
         }
         assert!(inserted.len() > 1, "the triple must expose the order dependence");
         assert_eq!(rebuilt.unwrap().0.len(), 2);
+    }
+
+    /// #1465: a `+0.0` and a `-0.0` error on one tree and cost are a tie of
+    /// the three-key comparator; the front must not follow arrival order.
+    #[test]
+    fn canonical_front_signed_zero_tie_is_order_independent() {
+        let members = [
+            fake_sol(1.0, 0.0, 7.0),
+            fake_sol(1.0, -0.0, 7.0),
+            fake_sol(2.0, -1.0, 8.0),
+        ];
+        let mut seen: Option<(Vec<(u64, u64, u64)>, u64)> = None;
+        for order in perms3(&members) {
+            let front = canonical_front(100, order.to_vec());
+            let got = (item_bits(&front), front.hash());
+            match &seen {
+                None => seen = Some(got),
+                Some(first) => assert_eq!(first, &got),
+            }
+        }
+        let (bits, _) = seen.unwrap();
+        assert_eq!(bits.len(), 2);
+        assert_eq!(bits[0].1, 0);
     }
 
     /// #495: the envelope is the lowest finite error at no greater cost; a tree
