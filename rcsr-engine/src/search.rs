@@ -8659,7 +8659,10 @@ fn run_postfix_search(
         if converged_early {
             break;
         }
-        if budget_hit {
+        let defers_at_limit = cfg.wall_budget.map_or(false, |w| {
+            w.defers_at_limit(gen + 1 == cfg.generations, cfg.interim_chunk && on_checkpoint.is_some())
+        });
+        if budget_hit && !defers_at_limit {
             stop_reason = "time_budget"; // #211
             wall.process_clock_stop = wall_hit;
             break;
@@ -10382,7 +10385,10 @@ fn run_search(
                 io_stage_total += last_ckpt_s;
             }
 
-            if budget_hit {
+            let defers_at_limit = cfg.wall_budget.map_or(false, |w| {
+                w.defers_at_limit(gen + 1 == cfg.generations, cfg.interim_chunk && on_checkpoint.is_some())
+            });
+            if budget_hit && !defers_at_limit {
                 stop_reason = "time_budget"; // #211
                 wall.process_clock_stop = wall_hit;
                 break;

@@ -87,6 +87,12 @@ impl WallBudget {
         boundary_stop(self.elapsed(), w_gen, w_ckpt, self.seconds, self.final_reserve, last_generation, interim)
     }
 
+    /// The generation that just ended was the last one of an interim chunk and the final refit does
+    /// not fit in what is left: the chunk defers it whatever stopped it at this boundary.
+    pub fn defers_at_limit(&self, last_generation: bool, interim: bool) -> bool {
+        last_generation && interim && self.defers_final()
+    }
+
     /// At the generation limit: the final refit does not fit in what is left.
     pub fn defers_final(&self) -> bool {
         self.final_reserve.map_or(false, |r| reserve_short(self.elapsed(), self.seconds, r))

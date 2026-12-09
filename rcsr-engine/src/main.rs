@@ -1143,9 +1143,11 @@ SEARCH:
                              the wall of the last generation plus the wall of
                              the last checkpoint write reaches the budget, the
                              chunk stops with stop_reason time_budget and
-                             budget_clock process. The chunk always runs at
-                             least one generation; when preparation alone used
-                             the budget, wall_budget_exceeded_in_prep is true.
+                             budget_clock process, except that a chunk deferred
+                             by --final-reserve at the generation limit keeps
+                             stop_reason generations. When preparation alone
+                             used the budget, wall_budget_exceeded_in_prep is
+                             true.
                              When both budgets are given, the first that fires
                              stops the chunk. Execution setting: not saved, not
                              part of the config hash. A --resume takes it only
@@ -1155,7 +1157,8 @@ SEARCH:
                              limit with less than this much of the wall budget
                              left saves the search state and writes no report
                              (stop_reason generations, interim true,
-                             final_deferred true). The next --resume at the
+                             final_deferred true), also when the wall stop
+                             fires at that boundary. The next --resume at the
                              limit writes the full report. A process that runs
                              no generation always finalizes. Execution setting:
                              not saved, not part of the config hash

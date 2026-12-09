@@ -3223,6 +3223,41 @@ fn wall_budget_chunks_carry_fit_accept_and_books_across_resumes() {
     }
 }
 
+/// #1019: when the predictive wall stop fires at the generation limit with less than the reserve
+/// left, the chunk defers the final refit: `generations`, interim, `final_deferred`, no process
+/// clock stop. The resume at the limit writes the report of an uninterrupted run.
+#[test]
+fn a_wall_stop_at_the_limit_with_a_short_reserve_defers_the_refit() {
+    let (train, test) = (sample(240), sample(80));
+    for base in [Config { generations: 1, ..config(11) }, Config { generations: 2, ..config(11) }] {
+        let uninterrupted = search::run(&base, &train, &test);
+        let mut saved: Option<Checkpoint> = None;
+        if base.generations == 2 {
+            let mut text: Option<String> = None;
+            let first = search::run_resumable(&walled(&base, 0.0, None, true), &train, &test, None, 0, |cp| {
+                text = Some(cp.to_text())
+            })
+            .expect("first chunk");
+            assert_eq!((first.stop_reason, first.generations), ("time_budget", 1));
+            saved = Some(Checkpoint::from_text(&text.expect("checkpoint")).expect("parse"));
+        }
+        let mut text: Option<String> = None;
+        let at_limit = search::run_resumable(&walled(&base, 0.0, Some(5.0), true), &train, &test, saved.take(), 0, |cp| {
+            text = Some(cp.to_text())
+        })
+        .expect("chunk at the limit");
+        let what = format!("{} generation(s)", base.generations);
+        assert_eq!((at_limit.stop_reason, at_limit.generations), ("generations", base.generations), "{what}");
+        assert!(at_limit.interim && at_limit.wall.final_deferred, "{what}");
+        assert!(!at_limit.wall.process_clock_stop && at_limit.wall.budget_clock().is_none(), "{what}");
+        assert!(at_limit.test_errors.is_empty(), "{what}: a deferred chunk scores no test rows");
+        let cp = Checkpoint::from_text(&text.expect("checkpoint")).expect("parse");
+        let last = search::run_resumable(&base, &train, &test, Some(cp), 0, |_| {}).expect("resume at the limit");
+        assert!(!last.interim, "{what}");
+        assert_same_report(&uninterrupted, &last, &what);
+    }
+}
+
 /// #1019: with the reserve met, a chunk that reaches the limit reports in full.
 #[test]
 fn a_reserve_that_fits_finalizes_at_the_limit() {
