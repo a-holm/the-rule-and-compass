@@ -14645,7 +14645,7 @@ mod tests {
             .iter()
             .map(|t| {
                 let mut ind = Ind::evaluated(t.clone(), &view, cfg);
-                ind.error = f64::NAN;
+                ind.error = f64::INFINITY;
                 ind.book = None;
                 ind
             })
