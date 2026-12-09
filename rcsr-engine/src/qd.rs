@@ -146,7 +146,9 @@ impl QdCell {
         }
     }
 
-    /// Insert one candidate; returns whether the cell changed.
+    /// Insert one candidate; returns whether the set of entries changed. When
+    /// the cap trim removes only the candidate and nothing was evicted, the
+    /// set is unchanged and the result is `false`.
     fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {
         if self.entries.iter().any(|e| Self::dominates(e, &entry)) {
             return false;
@@ -158,21 +160,34 @@ impl QdCell {
         }) {
             return self.entries.len() != before;
         }
+        let evicted = self.entries.len() != before;
         self.entries.push(entry);
-        if self.entries.len() > cap.max(1) {
-            // Deterministic bounded front: keep the spread, drop the middle
-            // cost level first (the same rule as the global archive).
-            self.entries.sort_by(|a, b| {
-                a.cost
-                    .total_cmp(&b.cost)
-                    .then(crate::error_order::cmp_error(a.error, b.error))
-                    .then(expr::structural_hash(&a.tree).cmp(&expr::structural_hash(&b.tree)))
-            });
-            while self.entries.len() > cap.max(1) {
-                self.entries.remove(self.entries.len() / 2);
-            }
+        let cap = cap.max(1);
+        if self.entries.len() <= cap {
+            return true;
         }
-        true
+        // Deterministic bounded front: keep the spread, drop the middle
+        // cost level first (the same rule as the global archive).
+        let order = |a: &QdEntry, b: &QdEntry| {
+            a.cost
+                .total_cmp(&b.cost)
+                .then(crate::error_order::cmp_error(a.error, b.error))
+                .then(expr::structural_hash(&a.tree).cmp(&expr::structural_hash(&b.tree)))
+        };
+        // One removal takes the candidate exactly when it sorts to the middle
+        // index; two or more removals always take an older entry as well.
+        let total = self.entries.len();
+        let last = total - 1;
+        let pos = self.entries[..last]
+            .iter()
+            .filter(|e| order(e, &self.entries[last]) != std::cmp::Ordering::Greater)
+            .count();
+        let candidate_only = total - cap == 1 && pos == total / 2;
+        self.entries.sort_by(order);
+        while self.entries.len() > cap {
+            self.entries.remove(self.entries.len() / 2);
+        }
+        evicted || !candidate_only
     }
 
     pub fn best(&self) -> Option<&QdEntry> {
@@ -559,7 +574,8 @@ impl QdArchive {
         }
     }
 
-    /// Insert one evaluated candidate. Returns whether the archive changed.
+    /// Insert one evaluated candidate. Returns whether the set of entries of
+    /// its cell changed; a candidate the cap trim removes again is not a change.
     ///
     /// A descriptor already known for this structural hash *on the same sample*
     /// is reused, so a tree the search has classified is never evaluated a
@@ -582,7 +598,9 @@ impl QdArchive {
     }
 
     /// Insert a candidate whose descriptor is already known. The search uses
-    /// this after scoring so it does not evaluate the tree twice.
+    /// this after scoring so it does not evaluate the tree twice. Returns
+    /// whether the set of entries of its cell changed; a candidate the cap trim
+    /// removes again is not a change.
     pub fn insert_descriptor(
         &mut self,
         tree: &Node,
@@ -1985,5 +2003,197 @@ mod tests {
             }
         }
         assert!(moved > 0);
+    }
+
+    fn cell_entry(cost: f64, error: f64, id: usize) -> QdEntry {
+        QdEntry {
+            tree: constant(id as f64),
+            error,
+            cost,
+            descriptor: Descriptor { usage: 0.5, skew: 0.5 },
+        }
+    }
+
+    /// Entry keys as `(cost bits, error bits, structural hash)`, sorted.
+    fn keys(cell: &QdCell) -> Vec<(u64, u64, u64)> {
+        let mut k: Vec<_> = cell
+            .entries
+            .iter()
+            .map(|e| (e.cost.to_bits(), e.error.to_bits(), expr::structural_hash(&e.tree)))
+            .collect();
+        k.sort_unstable();
+        k
+    }
+
+    /// The insert before #1464: same entries and order, value `true` after a push.
+    fn insert_reference(cell: &mut QdCell, entry: QdEntry, cap: usize) -> bool {
+        if cell.entries.iter().any(|e| QdCell::dominates(e, &entry)) {
+            return false;
+        }
+        let before = cell.entries.len();
+        cell.entries.retain(|e| !QdCell::dominates(&entry, e));
+        if cell.entries.iter().any(|e| e.cost == entry.cost && (e.error - entry.error).abs() < 1e-12) {
+            return cell.entries.len() != before;
+        }
+        cell.entries.push(entry);
+        if cell.entries.len() > cap.max(1) {
+            cell.entries.sort_by(|a, b| {
+                a.cost
+                    .total_cmp(&b.cost)
+                    .then(crate::error_order::cmp_error(a.error, b.error))
+                    .then(expr::structural_hash(&a.tree).cmp(&expr::structural_hash(&b.tree)))
+            });
+            while cell.entries.len() > cap.max(1) {
+                cell.entries.remove(cell.entries.len() / 2);
+            }
+        }
+        true
+    }
+
+    fn filled(rows: &[(f64, f64)]) -> QdCell {
+        let mut cell = QdCell::default();
+        cell.entries = rows.iter().enumerate().map(|(i, &(c, e))| cell_entry(c, e, i)).collect();
+        cell
+    }
+
+    /// #1464: a candidate that the cap trim removes again leaves the set unchanged.
+    #[test]
+    fn insert_returns_false_when_the_trim_removes_the_candidate() {
+        let cases: [(usize, &[(f64, f64)], (f64, f64)); 2] = [
+            (2, &[(1.0, 0.9), (3.0, 0.1)], (2.0, 0.5)),
+            (4, &[(1.0, 0.9), (2.0, 0.7), (4.0, 0.3), (5.0, 0.1)], (3.0, 0.5)),
+        ];
+        for (cap, rows, (c, e)) in cases {
+            let mut cell = filled(rows);
+            let before = keys(&cell);
+            assert!(!cell.insert(cell_entry(c, e, 99), cap), "cap {cap}");
+            assert_eq!(keys(&cell), before, "cap {cap}");
+        }
+    }
+
+    /// #1464: a candidate that pushes an older entry out changes the set.
+    #[test]
+    fn insert_returns_true_when_the_trim_removes_an_older_entry() {
+        let mut cell = filled(&[(1.0, 0.9), (2.0, 0.5)]);
+        let before = keys(&cell);
+        assert!(cell.insert(cell_entry(3.0, 0.1, 99), 2));
+        assert_ne!(keys(&cell), before);
+        assert_eq!(cell.entries.len(), 2);
+    }
+
+    struct Xorshift(u64);
+
+    impl Xorshift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    /// Seeded streams of candidates over caps 0 to 4: `(cap, entries)` per stream.
+    fn candidate_streams() -> Vec<(usize, Vec<QdEntry>)> {
+        let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);
+        let mut out = Vec::new();
+        for cap in 0..=4usize {
+            for _ in 0..2000 {
+                let n = 1 + (rng.next() % 20) as usize;
+                let stream = (0..n)
+                    .map(|j| {
+                        let cost = 1.0 + (rng.next() % 6) as f64;
+                        let error = (rng.next() % 50) as f64 / 50.0;
+                        cell_entry(cost, error, j)
+                    })
+                    .collect();
+                out.push((cap, stream));
+            }
+        }
+        out
+    }
+
+    /// #1464: an eviction by dominance and a trim of the candidate in one call change the set.
+    #[test]
+    fn insert_returns_true_when_the_candidate_evicts_and_is_then_trimmed() {
+        let mut cell = filled(&[(1.0, 0.9), (3.0, 0.5), (5.0, 0.1)]);
+        let before = keys(&cell);
+        assert!(cell.insert(cell_entry(2.0, 0.4, 99), 2));
+        assert_ne!(keys(&cell), before);
+        assert_eq!(cell.entries.len(), 2);
+    }
+
+    /// #1464: a trimmed candidate that compares equal to an older entry leaves the set unchanged.
+    #[test]
+    fn insert_returns_false_when_an_equal_candidate_is_trimmed() {
+        let mut cell = filled(&[(2.0, f64::NAN)]);
+        let before = keys(&cell);
+        assert!(!cell.insert(cell_entry(2.0, f64::NAN, 0), 1));
+        assert_eq!(keys(&cell), before);
+    }
+
+    /// #1464: with several removals the candidate is trimmed together with older entries.
+    #[test]
+    fn insert_returns_true_when_several_entries_are_trimmed() {
+        let mut cell = filled(&[(1.0, 0.9), (2.0, 0.8), (3.0, 0.7), (5.0, 0.1)]);
+        let before = keys(&cell);
+        assert!(cell.insert(cell_entry(4.0, 0.3, 99), 2));
+        assert_ne!(keys(&cell), before);
+        assert_eq!(cell.entries.len(), 2);
+    }
+
+    /// #1464: the value equals the set change for cells that start above the cap.
+    #[test]
+    fn insert_return_matches_the_set_change_on_an_overfull_cell() {
+        for (cap, stream) in candidate_streams() {
+            let mut cell = QdCell::default();
+            let split = stream.len().min(6);
+            cell.entries = stream[..split].to_vec();
+            for entry in stream[split..].iter().cloned() {
+                let before = keys(&cell);
+                let returned = cell.insert(entry, cap);
+                assert_eq!(returned, before != keys(&cell), "cap {cap}");
+            }
+        }
+    }
+
+    /// #1464: the value equals whether the set of entries changed, for every insert.
+    #[test]
+    fn insert_return_matches_the_set_change_on_a_seeded_stream() {
+        let (mut trues, mut falses) = (0u32, 0u32);
+        for (cap, stream) in candidate_streams() {
+            let mut cell = QdCell::default();
+            for entry in stream {
+                let before = keys(&cell);
+                let returned = cell.insert(entry, cap);
+                let after = keys(&cell);
+                assert_eq!(returned, before != after, "cap {cap}");
+                if returned {
+                    trues += 1;
+                } else {
+                    falses += 1;
+                }
+            }
+        }
+        assert!(trues > 0 && falses > 0);
+    }
+
+    /// #1464: the cell entries and their order equal the insert before the fix.
+    #[test]
+    fn insert_cell_contents_are_unchanged_by_the_return_value_fix() {
+        for (cap, stream) in candidate_streams() {
+            let mut cell = QdCell::default();
+            let mut reference = QdCell::default();
+            for entry in stream {
+                cell.insert(entry.clone(), cap);
+                insert_reference(&mut reference, entry, cap);
+                let flat = |c: &QdCell| -> Vec<(u64, u64, u64)> {
+                    c.entries
+                        .iter()
+                        .map(|e| (e.cost.to_bits(), e.error.to_bits(), expr::structural_hash(&e.tree)))
+                        .collect()
+                };
+                assert_eq!(flat(&cell), flat(&reference), "cap {cap}");
+            }
+        }
     }
 }

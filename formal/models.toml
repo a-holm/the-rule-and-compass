@@ -77,7 +77,7 @@ role = "modelled"
 file = "rcsr-engine/src/pareto.rs"
 anchor = "pub fn canonicalize(&mut self) {"
 close = "}"
-sha256 = "f80cdadbc75b1d425609fccbca50365e896d12b0604323b3d64a52ad171d122c"
+sha256 = "ee162dba6199ff351998443693fa1082296a8498ee9a09eb2bb15b0634610b70"
 
 [[model.span]]
 role = "modelled"
@@ -608,7 +608,7 @@ role = "modelled"
 file = "rcsr-engine/src/qd.rs"
 anchor = "fn insert(&mut self, entry: QdEntry, cap: usize) -> bool {"
 close = "}"
-sha256 = "175f19728439422645355e2d30dc6a5498ddbf653b3b3d82a25ad58e34a6f8dc"
+sha256 = "2f1c42a7b10d456e03b00c41346e1152cd0a0867272fbc91f0d45478dbc2cf65"
 
 [[model.span]]
 role = "modelled"
