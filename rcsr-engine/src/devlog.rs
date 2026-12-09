@@ -473,8 +473,8 @@ pub struct BookCounts {
     pub distinct: usize,
     /// Finite members with a book signature.
     pub signed: usize,
-    /// Finite members without one (loaded from a checkpoint written without
-    /// `--same-book-guard`, or scored by a route that reported no totals).
+    /// Finite members without one (scored by a route that reported
+    /// no totals).
     pub unsigned: usize,
     /// Distinct signatures among the signed members of each island.
     pub islands: Vec<usize>,
