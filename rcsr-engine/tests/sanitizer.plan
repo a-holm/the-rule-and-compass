@@ -57,6 +57,7 @@ check_rows_bits        *  no-cuda  CPU-only host mirror tests; no CUDA call
 fit_portfolio          *  no-cuda  CPU fits and a mock GPU fitter; no CUDA call
 fit_portfolio_bench    *  no-cuda  its tests are ignored (measurement or external data): 0 tests run and none calls CUDA
 fit_stream_store       *  no-cuda  CPU-only tests; no CUDA call
+float_order_lint      *  no-cuda  reads source files and runs a text scanner; no CUDA call
 formal_sync            *  no-cuda  reads formal/models.toml and source files and hashes text; no CUDA call
 ieee_order_laws       *  no-cuda  pure std arithmetic law tests; no CUDA call
 inference              *  no-cuda  CPU-only tests; no CUDA call
