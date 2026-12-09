@@ -1,0 +1,50 @@
+# <path relative to rcsr-engine>:<fn> <reason>. One line per function; a hit without a line or a line without a hit fails float_order_lint.
+# Reasons: `finite by construction: <where>`, `search path, pinned by #1431`, `follow-up #<n>: <why>`, `test code`.
+# `search path` means code whose output enters a run of the pre-registered binary: search, data preparation, evaluation.
+src/bench.rs:stats finite by construction: the keys are complexities cast from integers
+src/data.rs:sorted_finite finite by construction: filtered by is_finite before the sort
+src/data.rs:categorical_levels search path, pinned by #1431
+src/data.rs:cmp search path, pinned by #1431
+src/data.rs:add_lags_menu search path, pinned by #1431
+src/data.rs:prepare_full_targets_weighted_inner search path, pinned by #1431
+src/diagnostics.rs:cmp follow-up #1710: kNN neighbour order with a NaN distance
+src/diagnostics.rs:cmp_dist follow-up #1710: kNN neighbour order with a NaN distance
+src/diagnostics.rs:build_kd follow-up #1710: kd split with a NaN feature
+src/diagnostics.rs:knn_predict follow-up #1710: kNN neighbour order with a NaN distance
+src/diagnostics.rs:quantile finite by construction: filtered by is_finite before the sort
+src/diagnostics.rs:sensitivity finite by construction: only finite contributions enter the sum, so the key is a sum of absolute values
+src/enrich.rs:plan_groups_mixed search path, pinned by #1431
+src/enrich.rs:rank_in_order finite by construction: the group keeps only rows with a finite source value
+src/enrich_gpu.rs:cpu_rank finite by construction: the group keeps only rows with a finite source value
+src/error_order.rs:cmp_error finite by construction: the arm runs only when both errors are in class 0, which excludes NaN and +inf
+src/expr.rs:from_rows finite by construction: the vector holds the finite values only
+src/gpu.rs:binary_sample finite by construction: the scores are a linear mix of bounded draws
+src/labels.rs:move_order finite by construction: top moves are built from rows with a finite fwd
+src/metrics.rs:centred_ranks_doubled finite by construction: returns None before the sort when a value is not finite
+src/metrics.rs:classification_target_error finite by construction: filtered by is_finite and the length checked before the sort
+src/metrics.rs:sorted_reference test code
+src/panel.rs:build_membership search path, pinned by #1431
+src/qd.rs:ucb_index search path, pinned by #1431
+src/search.rs:select_promoted search path, pinned by #1431
+src/search/island_policy.rs:victim search path, pinned by #1431
+src/search/island_policy.rs:inline_tree_barrier search path, pinned by #1431
+src/selection.rs:select search path, pinned by #1431
+src/selection.rs:order search path, pinned by #1431
+src/stability.rs:run_checked search path, pinned by #1431
+src/target.rs:proxy_table finite by construction: only rows with a finite rho are pushed
+src/trading.rs:scored finite by construction: usable() keeps only rows with a finite time
+src/trading.rs:new search path, pinned by #1431
+src/trading.rs:median_step finite by construction: filtered by is_finite before the sort
+src/trading.rs:group_steps finite by construction: only rows with a finite time are ordered
+src/trading_gpu.rs:type7_quantile_f32_sorted_reference finite by construction: filtered by is_finite before the sort
+src/walkforward.rs:validate_windows search path, pinned by #1431
+src/walkforward.rs:new search path, pinned by #1431
+src/walkforward.rs:fold_sign_test search path, pinned by #1431
+src/walkforward.rs:merge search path, pinned by #1431
+src/walkforward.rs:evaluate_window search path, pinned by #1431
+src/walkforward.rs:median search path, pinned by #1431
+src/walkforward.rs:infer_frequency search path, pinned by #1431
+tests/classification_gpu.rs:binary_sample test code
+tests/dtypes.rs:recovers_x1_and_not_x2 test code
+tests/gpu_fit.rs:bench_end_to_end test code
+tests/logloss_gpu.rs:binary_sample test code

@@ -944,10 +944,15 @@ pub struct Bh {
 }
 
 /// Benjamini-Hochberg step-up at false discovery rate `q`.
+///
+/// A NaN p-value sorts after every other p-value, is never rejected and gets
+/// the adjusted value 1. Equal p-values keep their input order.
 pub fn bh_fdr(p: &[f64], q: f64) -> Bh {
     let m = p.len();
+    debug_assert!(p.iter().all(|x| x.is_nan() || x.is_sign_positive()), "p-values are not negative");
+    let key = |i: usize| if p[i].is_nan() { f64::NAN } else { p[i] };
     let mut order: Vec<usize> = (0..m).collect();
-    order.sort_by(|&a, &b| p[a].partial_cmp(&p[b]).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_by(|&a, &b| key(a).total_cmp(&key(b)).then(a.cmp(&b)));
     let mut cutoff = 0usize;
     for (rank, &i) in order.iter().enumerate() {
         if p[i] <= (rank + 1) as f64 / m as f64 * q {
@@ -1080,4 +1085,70 @@ pub fn stepm(d: &[Vec<f64>], block: usize, draws: usize, seed: u32, alpha: f64) 
         }
     }
     Ok(StepM { models: k, n, block_len: block, draws, seed, alpha, statistic, p_values, rejected, critical })
+}
+
+#[cfg(test)]
+mod bh_tests {
+    use super::*;
+
+    const POOL: [f64; 5] = [0.001, 0.02, 0.2, 0.04, 0.5];
+
+    #[test]
+    fn bh_fdr_nan_is_not_rejected_and_adjusts_to_one() {
+        let negative_nan = f64::from_bits(f64::NAN.to_bits() | (1 << 63));
+        assert!(negative_nan.is_nan() && negative_nan.is_sign_negative());
+        for len in 1..=5 {
+            for pos in 0..len {
+                // A p-value of 1 is the finite twin of a NaN: last rank, never rejected, adjusted 1.
+                let mut twin = POOL[..len].to_vec();
+                twin[pos] = 1.0;
+                let want = bh_fdr(&twin, 0.10);
+                for nan in [f64::NAN, negative_nan] {
+                    let mut p = POOL[..len].to_vec();
+                    p[pos] = nan;
+                    let got = bh_fdr(&p, 0.10);
+                    assert!(!got.rejected[pos], "len {len} pos {pos}");
+                    assert_eq!(got.adjusted[pos].to_bits(), 1.0f64.to_bits(), "len {len} pos {pos}");
+                    assert_eq!(got.rejected, want.rejected, "len {len} pos {pos}");
+                    assert_eq!(got.n_rejected, want.n_rejected, "len {len} pos {pos}");
+                    let bits = |b: &Bh| b.adjusted.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                    assert_eq!(bits(&got), bits(&want), "len {len} pos {pos}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bh_fdr_finite_inputs_are_unchanged() {
+        // Literals recorded from the comparator `partial_cmp(..).unwrap_or(Equal)` with a stable sort.
+        #[allow(clippy::type_complexity)]
+        let cases: [(&[f64], f64, &[bool], &[u64], usize); 20] = [
+        (&[0.01], 0.05, &[true], &[4576918229304087675], 1),
+        (&[0.5], 0.05, &[false], &[4602678819172646912], 0),
+        (&[0.01, 0.01], 0.05, &[true, true], &[4576918229304087675, 4576918229304087675], 2),
+        (&[0.04, 0.04, 0.04], 0.05, &[true, true, true], &[4585925428558828667, 4585925428558828667, 4585925428558828667], 3),
+        (&[0.2, 0.2, 0.2, 0.2], 0.2, &[true, true, true, true], &[4596373779694328218, 4596373779694328218, 4596373779694328218, 4596373779694328218], 4),
+        (&[0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205, 0.212, 0.216], 0.05, &[true, true, false, false, false, false, false, false, false, false], &[4576918229304087675, 4585925428558828667, 4590717258562350875, 4590717258562350875, 4590717258562350875, 4591870180066957721, 4592281937747174453, 4596950240446631642, 4596950240446631642, 4596950240446631642], 2),
+        (&[0.03, 0.01, 0.03, 0.02, 0.01], 0.10, &[true, true, true, true, true], &[4584304132692975288, 4582862980812216730, 4584304132692975288, 4584304132692975288, 4582862980812216730], 5),
+        (&[0.5, 0.5, 0.5, 0.01], 0.05, &[false, false, false, true], &[4602678819172646912, 4602678819172646912, 4602678819172646912, 4585925428558828667], 1),
+        (&[1.0, 1.0, 1.0], 0.5, &[false, false, false], &[4607182418800017408, 4607182418800017408, 4607182418800017408], 0),
+        (&[0.0, 0.0, 0.5], 0.05, &[true, true, false], &[0, 0, 4602678819172646912], 2),
+        (&[0.0, 0.02, 0.02, 0.02, 0.9, 0.9], 0.10, &[true, true, true, true, false, false], &[0, 4584304132692975288, 4584304132692975288, 4584304132692975288, 4606281698874543309, 4606281698874543309], 4),
+        (&[0.05, 0.05, 0.05, 0.05, 0.05], 0.05, &[true, true, true, true, true], &[4587366580439587226, 4587366580439587226, 4587366580439587226, 4587366580439587226, 4587366580439587226], 5),
+        (&[0.6, 0.3, 0.3, 0.6, 0.9, 0.3], 0.5, &[false, false, false, false, false, false], &[4604660403008689930, 4603579539098121011, 4603579539098121011, 4604660403008689930, 4606281698874543309, 4603579539098121011], 0),
+        (&[0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001], 0.01, &[true, true, true, true, true, true, true], &[4562254508917369340, 4562254508917369340, 4562254508917369340, 4562254508917369340, 4562254508917369340, 4562254508917369340, 4562254508917369340], 7),
+        (&[0.9, 0.8, 0.7, 0.8, 0.9], 0.05, &[false, false, false, false, false], &[4606281698874543309, 4606281698874543309, 4606281698874543309, 4606281698874543309, 4606281698874543309], 0),
+        (&[0.04, 0.01, 0.04, 0.01, 0.04, 0.01, 0.04, 0.01], 0.05, &[true, true, true, true, true, true, true, true], &[4585925428558828667, 4581421828931458171, 4585925428558828667, 4581421828931458171, 4585925428558828667, 4581421828931458171, 4585925428558828667, 4581421828931458171], 8),
+        (&[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], 0.5, &[false, false, false, false, false, false, false, false, false, false], &[4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408], 0),
+        (&[0.25, 0.25, 0.75, 0.75], 0.5, &[true, true, false, false], &[4602678819172646912, 4602678819172646912, 4604930618986332160, 4604930618986332160], 2),
+        (&[0.02, 0.5, 0.02, 0.5, 0.02, 0.5], 0.10, &[true, false, true, false, true, false], &[4585925428558828667, 4602678819172646912, 4585925428558828667, 4602678819172646912, 4585925428558828667, 4602678819172646912], 3),
+        (&[0.0, 0.0, 0.0], 0.05, &[true, true, true], &[0, 0, 0], 3),
+        ];
+        for (n, (p, q, rejected, adjusted, n_rejected)) in cases.into_iter().enumerate() {
+            let got = bh_fdr(p, q);
+            assert_eq!(got.rejected, rejected, "case {n}");
+            assert_eq!(got.adjusted.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), adjusted, "case {n}");
+            assert_eq!(got.n_rejected, n_rejected, "case {n}");
+        }
+    }
 }

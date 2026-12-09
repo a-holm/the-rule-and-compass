@@ -330,6 +330,8 @@ Rules:
 
 * **Stable tests.** A test that can pass or fail on the same code tests nothing. `rcsr-engine/tests/test_hygiene.rs` enforces two rules over `tests/` and `src/`. R1: no `set_var` or `remove_var` call anywhere (a process-wide environment change races with other test threads and leaks into spawned children). R2: no `Instant::now` or `.elapsed()` inside a `#[test]` without `#[ignore`; a measurement goes into an `#[ignore = "..."]` test or `rcsr-bench`. A function that must break a rule is listed in `rcsr-engine/tests/hygiene-allow.txt` as `<path>:<fn> <reason>`; an entry that matches nothing fails the check.
 
+* **Total float order.** `rcsr-engine/tests/float_order_lint.rs` fails on `partial_cmp(..).unwrap_or(Ordering::Equal)` (also `Less` and `Greater`) in `src/` and `tests/`: with a NaN the comparator is not a total order, so the result depends on the input order. Use `total_cmp`. A function that keeps the pattern is listed in `rcsr-engine/tests/float-order-allow.txt` as `<path>:<fn> <reason>`, where the reason starts with `finite by construction:`, `search path, pinned by #1431`, `follow-up #<n>` or `test code`; an entry that matches nothing fails the check.
+
 * **Never point several worktrees at one `CARGO_TARGET_DIR`.** Cargo's
   fingerprints do not distinguish two checkouts of the same crate and version,
   so a build can link an artifact produced from a *different* source tree. This

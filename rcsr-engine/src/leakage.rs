@@ -236,7 +236,7 @@ pub type Pipeline<'a> = dyn Fn(&Panel) -> Panel + 'a;
 /// removed, so a panel with repeated stamps yields fewer cuts.
 pub fn cut_points(panel: &Panel, count: usize) -> Vec<f64> {
     let mut times = panel.time.clone();
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    times.sort_by(|a, b| a.total_cmp(b));
     times.dedup_by(|a, b| a == b);
     if times.len() < 2 || count == 0 {
         return Vec::new();

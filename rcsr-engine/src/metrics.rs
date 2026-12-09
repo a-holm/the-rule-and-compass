@@ -1314,7 +1314,7 @@ fn interquartile_mean_abs_in_place(s: &mut [f64]) -> f64 {
 fn ranks(v: &[f64]) -> Vec<f64> {
     let n = v.len();
     let mut order: Vec<(f64, usize)> = v.iter().copied().zip(0..n).collect();
-    order.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut r = vec![0.0; n];
     let mut i = 0;
     while i < n {
